@@ -1,6 +1,6 @@
 ###### ㅤ
 
-<img width="630" height="238" alt="banner" src="https://github.com/user-attachments/assets/5d2c0cf4-9d54-46a3-adca-20efecb89cf9"/>
+<img width="630" height="238" alt="banner" src="https://github.com/user-attachments/assets/920d25e6-a77f-4634-a693-ed098234231f" />
 
 Application to improve battery efficiency on Samsung devices running One UI software and DS-ACK/Apollo-based kernels (Exynos 9810)
 
