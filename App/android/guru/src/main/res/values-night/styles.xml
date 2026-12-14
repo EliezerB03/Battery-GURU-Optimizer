@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Splash -->
+    <style name="OneUITheme.NoActionBar.Launch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/round_and_bgcolor</item>
+        <item name="postSplashScreenTheme">@style/OneUITheme</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@color/round_and_bgcolor</item>
+        <item name="android:navigationBarColor">@color/round_and_bgcolor</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
     <!-- App theme -->
     <style name="OneUITheme" parent="Theme.AppCompat.NoActionBar">
         <item name="android:listChoiceBackgroundIndicator">?attr/listChoiceBackgroundIndicator</item>
@@ -26,19 +39,6 @@
     <!-- Dialog -->
     <style name="OneUI.AlertDialog" parent="@style/Theme.AppCompat.Dialog.Alert">
         <item name="android:backgroundDimEnabled">true</item>
-    </style>
-    <!-- Splash -->
-    <style name="OneUITheme.NoActionBar.Launch" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenAnimatedIcon">@drawable/splash</item>
-        <item name="windowSplashScreenBackground">@color/round_and_bgcolor</item>
-        <item name="postSplashScreenTheme">@style/OneUITheme</item>
-        <item name="android:windowDisablePreview">true</item>
-        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
-        <item name="android:statusBarColor">@color/round_and_bgcolor</item>
-        <item name="android:navigationBarColor">@color/round_and_bgcolor</item>
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
         <!-- Separator text appearance -->
     <style name="OneUI_Separator">

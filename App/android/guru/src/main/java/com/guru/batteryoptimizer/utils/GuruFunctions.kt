@@ -2,13 +2,22 @@ package com.guru.batteryoptimizer.utils
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 // Global Values
+private const val BATT_PATH = "/sys/class/power_supply/battery/batt_full_capacity"
 private const val FREQ_LIT = "/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq"
 private const val FREQ_BIG = "/sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq"
 private const val FREQ_LIT_OFF = 1794000
 private const val FREQ_BIG_OFF = 2704000
 private const val FREQ_DEFAULT = 1690000
+private const val APPOPS_OP = "RUN_ANY_IN_BACKGROUND"
+private const val APPS_PARALLEL = 8
+private const val OWN_PKGS = "com.guru.batteryoptimizer|com.guru.batteryoptimizer.beta"
+private const val CRITICAL_PKGS = "android|com.android.systemui|com.android.phone|com.android.server.telecom|com.android.providers.telephony|com.android.providers.contacts"
+private val battAppsLock = Mutex()
 
 class GuruFunctions(private val guru: GuruAPIs, context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("guru_settings", Context.MODE_PRIVATE)
@@ -42,14 +51,15 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
 
     // ======= Option Base Structure =======
     private class OptionDef(
-        val key: String, val marker: String, val title: String, val default: Boolean,
-        val onSave: String, val offSave: String, val onCmd: String, val offCmd: String
+        val key: String, val marker: String, val title: String, val default: Boolean, val onSave: String,
+        val offSave: String, val onCmd: String, val offCmd: String, val check: String = "", val skey: String = ""
     )
     private fun opt(
         key: String, marker: String, title: String, default: Boolean, on: String, off: String, join: String = "; ",
-        onCmd: String = on.replace("\n", join), offCmd: String = off.replace("\n", join)
-    ) = OptionDef(key, marker, title, default, "# $marker=1\n$on", "# $marker=0\n$off", onCmd, offCmd)
+        onCmd: String = on.replace("\n", join), offCmd: String = off.replace("\n", join), check: String = "", skey: String = ""
+    ) = OptionDef(key, marker, title, default, "# $marker=1\n$on", "# $marker=0\n$off", onCmd, offCmd, check, skey)
     private suspend fun applyToggle(opt: OptionDef, enabled: Boolean) {
+        if (!isSupported(opt.key)) return
         saveBool(opt.key, enabled)
         val block   = if (enabled) opt.onSave else opt.offSave
         val liveCmd = if (enabled) opt.onCmd  else opt.offCmd
@@ -57,15 +67,15 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
     }
 
     // ======= General Settings =======
-    private val OPT_BATT_APPS = opt("battapps_opt", "forceappsbattopt_on", "BATTERY OPTIMIZATIONS ON APPS", true,
-        on  = "settings put global forced_app_standby_enabled 1",
-        off = "settings put global forced_app_standby_enabled 0")
+    private val OPT_BATT_APPS_MODE = opt("battappsmode_opt", "battappsmode_set", "BATTERY OPTIMIZATIONS ON APPS", true,
+        on = "", off = "", check = "[ -x /system/bin/cmd ]")
     private val OPT_CACHED_APPS = opt("cachedapps_opt", "cachedappsopt_on", "FREEZE CACHED APPS", true,
         on  = "settings put global cached_apps_freezer enabled",
-        off = "settings put global cached_apps_freezer disabled")
+        off = "settings put global cached_apps_freezer disabled",
+        skey = "cached_apps_freezer")
     private val OPT_WAKELOCK_BLOCK = opt("wakelock_opt", "wakelock_block_on", "WAKELOCK BLOCKER OPTIMIZATIONS", true,
         on  = """P=/sys/devices/virtual/misc/boeffla_wakelock_blocker/wakelock_blocker; cur=${'$'}(cat ${'$'}P); [ "${'$'}(settings get global bgo_wl_prev)" = "null" ] && settings put global bgo_wl_prev "${'$'}{cur:-none}"; for w in wlan_ctrl_wake wlan_scan_wake wlan_evt_wake; do cur=${'$'}(cat ${'$'}P); case ";${'$'}cur;" in *";${'$'}w;"*) ;; *) if [ -z "${'$'}cur" ]; then echo "${'$'}w" > ${'$'}P; else echo "${'$'}cur;${'$'}w" > ${'$'}P; fi;; esac; done""",
-        off = """P=/sys/devices/virtual/misc/boeffla_wakelock_blocker/wakelock_blocker; prev=${'$'}(settings get global bgo_wl_prev); if [ "${'$'}prev" != "null" ]; then if [ "${'$'}prev" = "none" ]; then echo '' > ${'$'}P; else echo "${'$'}prev" > ${'$'}P; fi; settings delete global bgo_wl_prev; fi""")        
+        off = """P=/sys/devices/virtual/misc/boeffla_wakelock_blocker/wakelock_blocker; prev=${'$'}(settings get global bgo_wl_prev); if [ "${'$'}prev" != "null" ]; then if [ "${'$'}prev" = "none" ]; then echo '' > ${'$'}P; else echo "${'$'}prev" > ${'$'}P; fi; settings delete global bgo_wl_prev; fi""")
     private val OPT_CPU_HOTPLUG = opt("cpu_hotplug_opt", "hotplugset_on", "CPU HOTPLUG OPTIMIZATIONS", true,
         on  = "echo '0' > /sys/power/cpuhotplug/governor/user_mode\necho '0' > /sys/power/cpuhotplug/governor/enabled",
         off = "echo '1' > /sys/power/cpuhotplug/governor/user_mode\necho '1' > /sys/power/cpuhotplug/governor/enabled")
@@ -74,37 +84,14 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
         off = "echo 'N' > /sys/module/workqueue/parameters/power_efficient")
     private val OPT_THERMAL = opt("thermal_opt", "thermalset_on", "THERMAL OPTIMIZATIONS", true,
         on  = "echo 85 > /sys/devices/platform/battery/power_supply/battery/siop_level\npm disable com.google.android.gms/.chimera.GmsIntentOperationService",
-        off = "echo 100 > /sys/devices/platform/battery/power_supply/battery/siop_level\npm enable com.google.android.gms/.chimera.GmsIntentOperationService")
+        off = "echo 100 > /sys/devices/platform/battery/power_supply/battery/siop_level\npm enable com.google.android.gms/.chimera.GmsIntentOperationService",
+        check = "[ -d /data/data/com.google.android.gms ]")
     private val OPT_CPU_EFFI = opt("cpu_effiboost_opt", "cpueffiset_on", "CPU EFFICIENCY BOOST", true,
-        on  = "echo '90' > /sys/kernel/ehmp/up_threshold\necho '80' > /sys/kernel/ehmp/down_threshold\necho '4096' > /sys/kernel/ehmp/min_residency\n" +
-            "echo '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key/head\necho '500 0      0 0 0 0 0 0' > /sys/devices/virtual/input_booster/key/tail\n" +
-            "echo '700 1014000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key_two/head\necho '700 0       0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key_two/tail\n" +
-            "echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/keyboard/head\necho '0   416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/keyboard/tail\n" +
-            "echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse/head\necho '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse/tail\n" +
-            "echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse_wheel/head\necho '0   416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse_wheel/tail\n" +
-            "echo '1000 546000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/multitouch/head\necho '500  416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/multitouch/tail\n" +
-            "echo '200 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen/head\necho '600 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen/tail\n" +
-            "echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen_hover/head\necho '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen_hover/tail\n" +
-            "echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touch/head\necho '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touch/tail\n" +
-            "echo '0   416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touchkey/head\necho '200 0      0 0 0 0 0 0' > /sys/devices/virtual/input_booster/touchkey/tail",
-        off = "echo '79' > /sys/kernel/ehmp/up_threshold\necho '128' > /sys/kernel/ehmp/down_threshold\necho '8192' > /sys/kernel/ehmp/min_residency\n" +
-            "echo '500 1066000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key/head\necho '500 0       0 0 0 0 0 0' > /sys/devices/virtual/input_booster/key/tail\n" +
-            "echo '700 1469000 1053000 0 0 1 1 0' > /sys/devices/virtual/input_booster/key_two/head\necho '700 0       1053000 0 0 1 1 0' > /sys/devices/virtual/input_booster/key_two/tail\n" +
-            "echo '130 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/keyboard/head\necho '0   858000  832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/keyboard/tail\n" +
-            "echo '130 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse/head\necho '500 858000  832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse/tail\n" +
-            "echo '130 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse_wheel/head\necho '0   858000  832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse_wheel/tail\n" +
-            "echo '1000 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/multitouch/head\necho '500  858000  832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/multitouch/tail\n" +
-            "echo '200 1170000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen/head\necho '600 858000  832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen/tail\n" +
-            "echo '130 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen_hover/head\necho '500 858000  832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen_hover/tail\n" +
-            "echo '130 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/touch/head\necho '500 858000  832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/touch/tail\n" +
-            "echo '0   1066000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touchkey/head\necho '200 0       0 0 0 0 0 0' > /sys/devices/virtual/input_booster/touchkey/tail",
-        onCmd  = "echo '85' > /sys/kernel/ehmp/up_threshold; echo '80' > /sys/kernel/ehmp/down_threshold; echo '4096' > /sys/kernel/ehmp/min_residency; echo '0' > /sys/kernel/ehmp/global_boost; echo '0 0 0 0' > /sys/kernel/ehmp/kernel_prefer_perf; echo '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key/head; echo '500 0 0 0 0 0 0 0' > /sys/devices/virtual/input_booster/key/tail; echo '700 1014000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key_two/head; echo '700 0 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key_two/tail; echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/keyboard/head; echo '0 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/keyboard/tail; echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse/head; echo '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse/tail; echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse_wheel/head; echo '0 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse_wheel/tail; echo '1000 546000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/multitouch/head; echo '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/multitouch/tail; echo '200 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen/head; echo '600 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen/tail; echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen_hover/head; echo '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen_hover/tail; echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touch/head; echo '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touch/tail; echo '0 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touchkey/head; echo '200 0 0 0 0 0 0 0' > /sys/devices/virtual/input_booster/touchkey/tail",
-        offCmd = "echo '79' > /sys/kernel/ehmp/up_threshold; echo '128' > /sys/kernel/ehmp/down_threshold; echo '8192' > /sys/kernel/ehmp/min_residency; echo '0' > /sys/kernel/ehmp/global_boost; echo '0 0 0 0' > /sys/kernel/ehmp/kernel_prefer_perf; echo '500 1066000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key/head; echo '500 0 0 0 0 0 0 0' > /sys/devices/virtual/input_booster/key/tail; echo '700 1469000 1053000 0 0 1 1 0' > /sys/devices/virtual/input_booster/key_two/head; echo '700 0 1053000 0 0 1 1 0' > /sys/devices/virtual/input_booster/key_two/tail; echo '130 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/keyboard/head; echo '0 858000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/keyboard/tail; echo '130 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse/head; echo '500 858000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse/tail; echo '130 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse_wheel/head; echo '0 858000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse_wheel/tail; echo '1000 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/multitouch/head; echo '500 858000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/multitouch/tail; echo '200 1170000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen/head; echo '600 858000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen/tail; echo '130 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen_hover/head; echo '500 858000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen_hover/tail; echo '130 1066000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/touch/head; echo '500 858000 832000 0 0 1 1 0' > /sys/devices/virtual/input_booster/touch/tail; echo '0 1066000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touchkey/head; echo '200 0 0 0 0 0 0 0' > /sys/devices/virtual/input_booster/touchkey/tail")
+        on  = "echo '90' > /sys/kernel/ehmp/up_threshold\necho '80' > /sys/kernel/ehmp/down_threshold\necho '4096' > /sys/kernel/ehmp/min_residency\necho '0' > /sys/kernel/ehmp/global_boost\necho '0 0 0 0' > /sys/kernel/ehmp/kernel_prefer_perf",
+        off = "echo '79' > /sys/kernel/ehmp/up_threshold\necho '128' > /sys/kernel/ehmp/down_threshold\necho '8192' > /sys/kernel/ehmp/min_residency\necho '0' > /sys/kernel/ehmp/global_boost\necho '0 0 0 0' > /sys/kernel/ehmp/kernel_prefer_perf")
     private val OPT_GPU_EFFI = opt("gpu_effiboost_opt", "gpueffiset_on", "GPU EFFICIENCY BOOST", true,
-        on  = "echo '1' > /sys/devices/platform/17500000.mali/dvfs_governor\necho '99'  > /sys/devices/platform/17500000.mali/highspeed_load\necho '5'   > /sys/devices/platform/17500000.mali/highspeed_delay\necho '150' > /sys/devices/platform/17500000.mali/dvfs_period\necho '100'  > /sys/kernel/gpu/gpu_poweroff_delay\necho '1'   > /sys/kernel/gpu/gpu_cl_boost_disable",
-        off = "echo '3' > /sys/devices/platform/17500000.mali/dvfs_governor\necho '94'  > /sys/devices/platform/17500000.mali/highspeed_load\necho '0'   > /sys/devices/platform/17500000.mali/highspeed_delay\necho '100' > /sys/devices/platform/17500000.mali/dvfs_period\necho '50'  > /sys/kernel/gpu/gpu_poweroff_delay\necho '0'   > /sys/kernel/gpu/gpu_cl_boost_disable",
-        onCmd  = "echo '1' > /sys/devices/platform/17500000.mali/dvfs_governor; echo '99' > /sys/devices/platform/17500000.mali/highspeed_load; echo '5' > /sys/devices/platform/17500000.mali/highspeed_delay; echo '150' > /sys/devices/platform/17500000.mali/dvfs_period; echo '100' > /sys/kernel/gpu/gpu_poweroff_delay; echo '1' > /sys/kernel/gpu/gpu_cl_boost_disable",
-        offCmd = "echo '3' > /sys/devices/platform/17500000.mali/dvfs_governor; echo '94' > /sys/devices/platform/17500000.mali/highspeed_load; echo '0' > /sys/devices/platform/17500000.mali/highspeed_delay; echo '100' > /sys/devices/platform/17500000.mali/dvfs_period; echo '50' > /sys/kernel/gpu/gpu_poweroff_delay; echo '0' > /sys/kernel/gpu/gpu_cl_boost_disable")
+        on  = "echo '1' > /sys/devices/platform/17500000.mali/dvfs_governor\necho '99' > /sys/devices/platform/17500000.mali/highspeed_load\necho '5' > /sys/devices/platform/17500000.mali/highspeed_delay\necho '150' > /sys/devices/platform/17500000.mali/dvfs_period\necho '100' > /sys/kernel/gpu/gpu_poweroff_delay\necho '1' > /sys/kernel/gpu/gpu_cl_boost_disable",
+        off = "echo '3' > /sys/devices/platform/17500000.mali/dvfs_governor\necho '94' > /sys/devices/platform/17500000.mali/highspeed_load\necho '0' > /sys/devices/platform/17500000.mali/highspeed_delay\necho '100' > /sys/devices/platform/17500000.mali/dvfs_period\necho '50' > /sys/kernel/gpu/gpu_poweroff_delay\necho '0' > /sys/kernel/gpu/gpu_cl_boost_disable")
     private val OPT_SWAP = opt("swap_opt", "swapset_on", "SWAP OPTIMIZATIONS", true,
         on  = "echo '20' > /proc/sys/vm/dirty_ratio\necho '5' > /proc/sys/vm/dirty_background_ratio\necho '2500' > /proc/sys/vm/dirty_expire_centisecs\necho '2500' > /proc/sys/vm/dirty_writeback_centisecs\necho '60' > /proc/sys/vm/swappiness",
         off = "echo '0' > /proc/sys/vm/dirty_ratio\necho '0' > /proc/sys/vm/dirty_background_ratio\necho '200' > /proc/sys/vm/dirty_expire_centisecs\necho '500' > /proc/sys/vm/dirty_writeback_centisecs\necho '100' > /proc/sys/vm/swappiness")
@@ -113,21 +100,93 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
         off = "echo '0' > /sys/block/sda/queue/rotational\necho '0' > /sys/block/sda/queue/add_random\necho '1' > /sys/block/sda/queue/rq_affinity")
 
     // ======= About GURU (Labs) =======
-    private val OPT_LIMIT_BG = opt("limitprocess_opt", "limitprocess_on", "LIMIT BACKGROUND APP PROCESS (LABS)", false,
-        on  = "SDK=\$(getprop ro.build.version.sdk)\nif [ \"\$SDK\" -eq 36 ]; then\nservice call activity 52 i32 4\nelif [ \"\$SDK\" -eq 35 ]; then\nservice call activity 51 i32 4\nelif [ \"\$SDK\" -eq 34 ]; then\nservice call activity 51 i32 4\nelif [ \"\$SDK\" -eq 33 ]; then\nservice call activity 44 i32 4\nfi",
-        off = "SDK=\$(getprop ro.build.version.sdk)\nif [ \"\$SDK\" -eq 36 ]; then\nservice call activity 52 i32 -1\nelif [ \"\$SDK\" -eq 35 ]; then\nservice call activity 51 i32 -1\nelif [ \"\$SDK\" -eq 34 ]; then\nservice call activity 51 i32 -1\nelif [ \"\$SDK\" -eq 33 ]; then\nservice call activity 44 i32 -1\nfi",
-        join = "\n")
+    private val OPT_LIMIT_BG = run {
+        fun sdk(major: Int, minor: Int = 0) = major * 100000 + minor
+        val sdk_now  = if (Build.VERSION.SDK_INT >= 36) Build.VERSION.SDK_INT_FULL else sdk(Build.VERSION.SDK_INT)
+        val code = mapOf(
+            sdk(33) to 44, sdk(34) to 51, sdk(35) to 51, sdk(36) to 52
+        )[sdk_now]
+        opt("limitprocess_opt", "limitprocess_on", "LIMIT BACKGROUND APP PROCESS (LABS)", false,
+            on = "service call activity $code i32 4", off = "service call activity $code i32 -1",
+            check = if (code != null) "" else "false")
+    }
     private val OPT_FORCE_DOZE = opt("forcedoze_opt", "forcedoze_on", "FORCE DOZE (LABS)", false,
         on  = "dumpsys deviceidle force-idle",
         off = "dumpsys deviceidle unforce")
     private val OPT_NSD = opt("nsd_opt", "nsdopt_on", "NETWORK SERVICE DISCOVERY (LABS)", false,
         on  = "settings put global nsd_on 1",
-        off = "settings put global nsd_on 0")
-    private val GENERAL_OPTS = listOf(OPT_BATT_APPS, OPT_CACHED_APPS, OPT_WAKELOCK_BLOCK, OPT_CPU_HOTPLUG, OPT_POWER_EFF, OPT_THERMAL, OPT_CPU_EFFI, OPT_GPU_EFFI, OPT_SWAP, OPT_STORAGE)
+        off = "settings put global nsd_on 0",
+        skey = "nsd_on")
+    private val GENERAL_OPTS = listOf(OPT_CACHED_APPS, OPT_WAKELOCK_BLOCK, OPT_CPU_HOTPLUG, OPT_POWER_EFF, OPT_THERMAL, OPT_CPU_EFFI, OPT_GPU_EFFI, OPT_SWAP, OPT_STORAGE)
     private val LABS_OPTS = listOf(OPT_LIMIT_BG, OPT_FORCE_DOZE, OPT_NSD)
 
+    // ======= Compatibility Detection =======
+    private val PATH_RE = Regex("""/(?:sys|proc)/[^\s'";|)]+""")
+    private fun voltPath(name: String) = "/sys/power/percent_margin/${name}_margin_percent"
+    private fun optPaths(o: OptionDef) = PATH_RE.findAll(o.onSave + "\n" + o.offSave).map { it.value }.toSet()
+    fun isSupported(key: String): Boolean = getBool("sup_$key", true)
+    fun hasAdvancedOptions(): Boolean = isSupported("frq_on") || isSupported("volt_on")
+    suspend fun detectSupport() {
+        val opts = listOf(OPT_BATT_APPS_MODE) + GENERAL_OPTS + LABS_OPTS
+        val optP = opts.associateWith { optPaths(it) }
+        val paths = (optP.values.flatten() + listOf(BATT_PATH, FREQ_LIT, FREQ_BIG) + voltNames.map { voltPath(it) }).distinct()
+        val skeys = opts.map { it.skey }.filter { it.isNotEmpty() }
+        val cmd = buildString {
+            append(paths.joinToString("; ") { "[ -e $it ] && echo p:$it" }).append("; ")
+            opts.filter { it.check.isNotEmpty() }.forEach { append("(${it.check}) >/dev/null 2>&1 && echo c:${it.key}; ") }
+            if (skeys.isNotEmpty()) append("settings list global 2>/dev/null | grep -oE '^(${skeys.joinToString("|")})=' | sed 's/^/s:/;s/=\$//'; ")
+            append("true")
+        }
+        val out = guru.execSafe("detect_support", cmd).lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (out.isEmpty()) return
+        saveAll {
+            opts.forEach { o ->
+                putBoolean("sup_${o.key}", optP.getValue(o).all { "p:$it" in out }
+                    && (o.check.isEmpty() || "c:${o.key}" in out)
+                    && (o.skey.isEmpty() || "s:${o.skey}" in out))
+            }
+            putBoolean("sup_batteryprotect_opt", "p:$BATT_PATH" in out)
+            putBoolean("sup_frq_on", "p:$FREQ_LIT" in out && "p:$FREQ_BIG" in out)
+            voltNames.forEach { putBoolean("sup_${it}_volt", "p:${voltPath(it)}" in out) }
+            putBoolean("sup_volt_on", voltNames.any { "p:${voltPath(it)}" in out })
+        }
+        initBattAppsMode()
+    }
+
     // ======= Apply Functions (General Settings) =======
-    suspend fun applyBattAppsOpt(enabled: Boolean)      = applyToggle(OPT_BATT_APPS,      enabled)
+    private fun appsCmd(scope: String, mode: String, skipCritical: Boolean): String {
+        val excluded = if (skipCritical) "$OWN_PKGS|$CRITICAL_PKGS" else OWN_PKGS
+        return "pm list packages $scope | sed 's/^package://' | grep -vxE '$excluded' | xargs -n4 -P$APPS_PARALLEL sh -c 'for p; do cmd appops set \"\$p\" $APPOPS_OP $mode; done' sh"
+    }
+    fun getBattAppsMode(): Int = getInt("battappsmode_opt", 0).coerceIn(0, 2)
+    private fun battAppsBlock(mode: Int): String = "# battappsmode_set=$mode" + when (mode) {
+        1    -> "\n${appsCmd("-3", "ignore", false)} >/dev/null 2>&1 &"
+        2    -> "\n${appsCmd("", "ignore", true)} >/dev/null 2>&1 &"
+        else -> ""
+    }
+    private fun battAppsLiveCmd(mode: Int, prev: Int): String = when {
+        mode == prev -> ""
+        mode == 0    -> if (prev == 1) appsCmd("-3", "allow", false) else appsCmd("", "allow", true)
+        mode == 1    -> if (prev == 0) appsCmd("-3", "ignore", false) else appsCmd("-s", "allow", true)
+        else         -> if (prev == 0) appsCmd("", "ignore", true) else appsCmd("-s", "ignore", true)
+    }
+    suspend fun initBattAppsMode() {
+        battAppsLock.withLock {
+            if (!isSupported("battappsmode_opt") || prefs.contains("battappsmode_opt")) return
+            saveInt("battappsmode_opt", 0)
+            guru.execSafe("battappsmode_init", appsCmd("", "allow", true))
+        }
+    }
+    suspend fun applyBattAppsMode(mode: Int) {
+        battAppsLock.withLock {
+            if (!isSupported("battappsmode_opt")) return
+            val prev = getBattAppsMode()
+            if (prev == mode) return
+            saveInt("battappsmode_opt", mode)
+            val cmd = listOf(awkBlock("battappsmode_set", battAppsBlock(mode)), battAppsLiveCmd(mode, prev)).filter { it.isNotEmpty() }.joinToString("; ")
+            guru.execSafe("battappsmode_opt", cmd)
+        }
+    }
     suspend fun applyCachedAppsOpt(enabled: Boolean)    = applyToggle(OPT_CACHED_APPS,    enabled)
     suspend fun applyWakelockBlocker(enabled: Boolean)  = applyToggle(OPT_WAKELOCK_BLOCK, enabled)
     suspend fun applyCpuHotplug(enabled: Boolean)       = applyToggle(OPT_CPU_HOTPLUG,    enabled)
@@ -142,6 +201,7 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
         "# batteryprotect_on=${if (protectEnabled) 1 else 0}\n# battery_litmit=${level}%\n" +
         "echo '${if (protectEnabled) level else 100}' > /sys/class/power_supply/battery/batt_full_capacity"
     suspend fun applyBattLevel(level: Int, protectEnabled: Boolean) {
+        if (!isSupported("batteryprotect_opt")) return
         saveAll { putBoolean("batteryprotect_opt", protectEnabled); putInt("batt_level", level) }
         val battCapacity = if (protectEnabled) level else 100
         val scriptCmd = "sed -i \"s|^# batteryprotect_on=.*|# batteryprotect_on=${if (protectEnabled) 1 else 0}|\" $scriptPath" +
@@ -157,6 +217,7 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
         "echo '${if (enabled) litHz else FREQ_LIT_OFF}' > $FREQ_LIT\n# big=${bigHz / 1000}\n" +
         "echo '${if (enabled) bigHz else FREQ_BIG_OFF}' > $FREQ_BIG"
     private suspend fun applyFreqs(enabled: Boolean, litHz: Int, bigHz: Int, liveLit: Boolean, liveBig: Boolean) {
+        if (!isSupported("frq_on")) return
         val live = listOfNotNull(
             if (liveLit) "echo '${if (enabled) litHz else FREQ_LIT_OFF}' > $FREQ_LIT" else null,
             if (liveBig) "echo '${if (enabled) bigHz else FREQ_BIG_OFF}' > $FREQ_BIG" else null
@@ -180,18 +241,22 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
     // UV Settings
     private val voltNames    = listOf("big","lit","g3d","mif","aud","cam","cp","disp","fsys0","int","intcam","iva","score")
     private val voltDefaults = mapOf("cp" to 0).withDefault { -4 }
+    private fun voltActive() = voltNames.filter { isSupported("${it}_volt") }
     private fun voltSaved(name: String) = getInt("${name}_volt", voltDefaults.getValue(name))
     private fun voltEcho(name: String, value: Int) = "echo '$value' > /sys/power/percent_margin/${name}_margin_percent"
-    private fun voltBlock(enabled: Boolean) =
-        (listOf("# voltset_on=${if (enabled) 1 else 0}") + voltNames.flatMap { name ->
-            listOf("# ${name}_volt=${voltSaved(name)}", voltEcho(name, if (enabled) voltSaved(name) else 0))
+    private fun voltBlock(enabled: Boolean, defaults: Boolean = false) =
+        (listOf("# voltset_on=${if (enabled) 1 else 0}") + voltActive().flatMap { name ->
+            val v = if (defaults) voltDefaults.getValue(name) else voltSaved(name)
+            listOf("# ${name}_volt=$v", voltEcho(name, if (enabled) v else 0))
         }).joinToString("\n")
     suspend fun applyVoltMaster(enabled: Boolean) {
+        if (!isSupported("volt_on")) return
         saveBool("volt_on", enabled)
-        val liveCmd = voltNames.joinToString("; ") { name -> voltEcho(name, if (enabled) voltSaved(name) else 0) }
+        val liveCmd = voltActive().joinToString("; ") { name -> voltEcho(name, if (enabled) voltSaved(name) else 0) }
         guru.execSafe("volt_master", "${awkBlock("voltset_on", voltBlock(enabled))}; $liveCmd")
     }
     suspend fun applyVolt(key: String, value: Int) {
+        if (!isSupported(key)) return
         val name      = key.removeSuffix("_volt")
         saveInt(key, value)
         val echoValue = if (getBool("volt_on", true)) value else 0
@@ -205,14 +270,23 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
     suspend fun applyNSDOpt(enabled: Boolean)          = applyToggle(OPT_NSD,        enabled)
 
     // ======= Build Script For Apply Preferences =======
-    fun buildScript(): String {
-        fun optSections(list: List<OptionDef>) = list.map { it.title to (if (getBool(it.key, it.default)) it.onSave else it.offSave) }
-        val battProtect = getBool("batteryprotect_opt", false)
+    fun buildScript(defaults: Boolean = false): String {
+        fun isOn(o: OptionDef) = if (defaults) o.default else getBool(o.key, o.default)
+        fun optSections(list: List<OptionDef>) = list.filter { isSupported(it.key) }
+            .map { it.title to (if (isOn(it)) it.onSave else it.offSave) }
+        val battAppsMode = if (defaults) 0 else getBattAppsMode()
+        val battProtect = !defaults && getBool("batteryprotect_opt", false)
+        val battLevel   = if (defaults) 90 else getInt("batt_level", 90)
+        val frqOn       = defaults || getBool("frq_on", true)
+        val frqLit      = if (defaults) FREQ_DEFAULT else getInt("frq_little", FREQ_DEFAULT)
+        val frqBig      = if (defaults) FREQ_DEFAULT else getInt("frq_big", FREQ_DEFAULT)
+        val voltOn      = defaults || getBool("volt_on", true)
         val sections =
-            optSections(GENERAL_OPTS) + listOf(
-                "BATTERY PROTECTION" to battProtectBlock(battProtect, getInt("batt_level", 90)),
-                "FREQS SETTINGS"     to freqBlock(getBool("frq_on", true), getInt("frq_little", FREQ_DEFAULT), getInt("frq_big", FREQ_DEFAULT)),
-                "VOLTAGE SETTINGS"   to voltBlock(getBool("volt_on", true))
+            listOfNotNull(if (isSupported("battappsmode_opt")) "BATTERY OPTIMIZATIONS ON APPS" to battAppsBlock(battAppsMode) else null
+            ) + optSections(GENERAL_OPTS) + listOfNotNull(
+                if (isSupported("batteryprotect_opt")) "BATTERY PROTECTION" to battProtectBlock(battProtect, battLevel) else null,
+                if (isSupported("frq_on"))  "FREQS SETTINGS"   to freqBlock(frqOn, frqLit, frqBig) else null,
+                if (isSupported("volt_on")) "VOLTAGE SETTINGS" to voltBlock(voltOn, defaults) else null
             ) + optSections(LABS_OPTS)
         return buildString {
             appendLine("# BATTERY GURU OPTIMIZER (ALL SETTINGS)")
@@ -236,164 +310,5 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
     companion object Fmt {
         fun Int.fmt(): String = String.format(java.util.Locale.getDefault(), "%d", this)
         fun Float.fmt(decimals: Int = 1): String = String.format(java.util.Locale.getDefault(), "%.${decimals}f", this)
-    }
-    object Scripts {
-        val GURU_SCRIPT = """
-# BATTERY GURU OPTIMIZER (ALL SETTINGS)
-# Developed by @EliezerB03
-
-#!/system/bin/sh
-
-# ============== ALL OPTIMIZATIONS  ============== #
-
-#---------------< BATTERY OPTIMIZATIONS ON APPS >---------------#
-# forceappsbattopt_on=1
-settings put global forced_app_standby_enabled 1
-
-#---------------< FREEZE CACHED APPS >---------------#
-# cachedappsopt_on=1
-settings put global cached_apps_freezer enabled
-
-#---------------< WAKELOCK BLOCKER OPTIMIZATIONS >---------------#
-# wakelock_block_on=1
-P=/sys/devices/virtual/misc/boeffla_wakelock_blocker/wakelock_blocker
-cur=${'$'}(cat ${'$'}P)
-[ "${'$'}(settings get global bgo_wl_prev)" = "null" ] && settings put global bgo_wl_prev "${'$'}{cur:-none}"
-for w in wlan_ctrl_wake wlan_scan_wake wlan_evt_wake; do
-cur=${'$'}(cat ${'$'}P)
-case ";${'$'}cur;" in
-*";${'$'}w;"*) ;;
-*) if [ -z "${'$'}cur" ]; then echo "${'$'}w" > ${'$'}P; else echo "${'$'}cur;${'$'}w" > ${'$'}P; fi;;
-esac
-done
-
-#---------------< CPU HOTPLUG OPTIMIZATIONS >---------------#
-# hotplugset_on=1
-echo '0' > /sys/power/cpuhotplug/governor/user_mode
-echo '0' > /sys/power/cpuhotplug/governor/enabled
-
-#---------------< CPU POWER EFFICIENT >---------------#
-# powereffiset_on=1
-echo 'Y' > /sys/module/workqueue/parameters/power_efficient
-
-#---------------< THERMAL OPTIMIZATIONS >---------------#
-# thermalset_on=1
-echo 85 > /sys/devices/platform/battery/power_supply/battery/siop_level
-pm disable com.google.android.gms/.chimera.GmsIntentOperationService
-
-#---------------< CPU EFFICIENCY BOOST >---------------#
-# cpueffiset_on=1
-echo '90' > /sys/kernel/ehmp/up_threshold
-echo '80' > /sys/kernel/ehmp/down_threshold
-echo '4096' > /sys/kernel/ehmp/min_residency
-echo '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key/head
-echo '500 0      0 0 0 0 0 0' > /sys/devices/virtual/input_booster/key/tail
-echo '700 1014000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key_two/head
-echo '700 0       0 0 0 1 1 0' > /sys/devices/virtual/input_booster/key_two/tail
-echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/keyboard/head
-echo '0   416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/keyboard/tail
-echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse/head
-echo '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse/tail
-echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse_wheel/head
-echo '0   416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/mouse_wheel/tail
-echo '1000 546000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/multitouch/head
-echo '500  416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/multitouch/tail
-echo '200 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen/head
-echo '600 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen/tail
-echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen_hover/head
-echo '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/pen_hover/tail
-echo '130 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touch/head
-echo '500 416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touch/tail
-echo '0   416000 0 0 0 1 1 0' > /sys/devices/virtual/input_booster/touchkey/head
-echo '200 0      0 0 0 0 0 0' > /sys/devices/virtual/input_booster/touchkey/tail
-
-#---------------< GPU EFFICIENCY BOOST >---------------#
-# gpueffiset_on=1
-echo '1' > /sys/devices/platform/17500000.mali/dvfs_governor
-echo '99' > /sys/devices/platform/17500000.mali/highspeed_load
-echo '5' > /sys/devices/platform/17500000.mali/highspeed_delay
-echo '150' > /sys/devices/platform/17500000.mali/dvfs_period
-echo '100' > /sys/kernel/gpu/gpu_poweroff_delay
-echo '1' > /sys/kernel/gpu/gpu_cl_boost_disable
-
-#---------------< SWAP OPTIMIZATIONS >---------------#
-# swapset_on=1
-echo '20' > /proc/sys/vm/dirty_ratio
-echo '5' > /proc/sys/vm/dirty_background_ratio
-echo '2500' > /proc/sys/vm/dirty_expire_centisecs
-echo '2500' > /proc/sys/vm/dirty_writeback_centisecs
-echo '60' > /proc/sys/vm/swappiness
-echo '50' > /proc/sys/vm/vfs_cache_pressure
-
-#---------------< STORAGE OPTIMIZATIONS >---------------#
-# storageset_on=1
-echo '1' > /sys/block/sda/queue/rotational
-echo '1' > /sys/block/sda/queue/add_random
-echo '2' > /sys/block/sda/queue/rq_affinity
-
-#---------------< BATTERY PROTECTION >---------------#
-# batteryprotect_on=0
-# battery_litmit=90%
-echo '100' > /sys/class/power_supply/battery/batt_full_capacity
-
-#---------------< FREQS SETTINGS >---------------#
-# frqset_on=1
-# lit=1690
-echo '1690000' > /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq
-# big=1690
-echo '1690000' > /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq
-
-#---------------< VOLTAGE SETTINGS >---------------#
-# voltset_on=1
-# big_volt=-4
-echo '-4' > /sys/power/percent_margin/big_margin_percent
-# lit_volt=-4
-echo '-4' > /sys/power/percent_margin/lit_margin_percent
-# g3d_volt=-4
-echo '-4' > /sys/power/percent_margin/g3d_margin_percent
-# mif_volt=-4
-echo '-4' > /sys/power/percent_margin/mif_margin_percent
-# aud_volt=-4
-echo '-4' > /sys/power/percent_margin/aud_margin_percent
-# cam_volt=-4
-echo '-4' > /sys/power/percent_margin/cam_margin_percent
-# cp_volt=0
-echo '0' > /sys/power/percent_margin/cp_margin_percent
-# disp_volt=-4
-echo '-4' > /sys/power/percent_margin/disp_margin_percent
-# fsys0_volt=-4
-echo '-4' > /sys/power/percent_margin/fsys0_margin_percent
-# int_volt=-4
-echo '-4' > /sys/power/percent_margin/int_margin_percent
-# intcam_volt=-4
-echo '-4' > /sys/power/percent_margin/intcam_margin_percent
-# iva_volt=-4
-echo '-4' > /sys/power/percent_margin/iva_margin_percent
-# score_volt=-4
-echo '-4' > /sys/power/percent_margin/score_margin_percent
-
-#---------------< LIMIT BACKGROUND APP PROCESS (LABS) >---------------#
-# limitprocess_on=0
-SDK=${'$'}(getprop ro.build.version.sdk)
-if [ "${'$'}SDK" -eq 36 ]; then
-service call activity 52 i32 -1
-elif [ "${'$'}SDK" -eq 35 ]; then
-service call activity 51 i32 -1
-elif [ "${'$'}SDK" -eq 34 ]; then
-service call activity 51 i32 -1
-elif [ "${'$'}SDK" -eq 33 ]; then
-service call activity 44 i32 -1
-fi
-
-#---------------< FORCE DOZE (LABS) >---------------#
-# forcedoze_on=0
-dumpsys deviceidle unforce
-
-#---------------< NETWORK SERVICE DISCOVERY (LABS) >---------------#
-# nsdopt_on=0
-settings put global nsd_on 0
-
-# ======================================
-        """.trimIndent()
     }
 }

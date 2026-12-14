@@ -1,38 +1,56 @@
 package com.guru.batteryoptimizer.fragments
-import com.guru.batteryoptimizer.core.AppState
-import com.guru.batteryoptimizer.MainActivity
 import com.guru.batteryoptimizer.R
+import com.guru.batteryoptimizer.MainActivity
+import com.guru.batteryoptimizer.core.AppState
+import com.guru.batteryoptimizer.core.applyDialogIcon
+import com.guru.batteryoptimizer.core.attachMenu
+import com.guru.batteryoptimizer.core.dismissDialogWithHook
+import com.guru.batteryoptimizer.core.inflateDialogView
+import com.guru.batteryoptimizer.core.isMonetActive
+import com.guru.batteryoptimizer.core.menuProviderFor
+import com.guru.batteryoptimizer.core.OverlayController
+import com.guru.batteryoptimizer.core.OverlayService
+import com.guru.batteryoptimizer.core.refreshSearchOnShow
+import com.guru.batteryoptimizer.core.setupScrollIndicators
+import com.guru.batteryoptimizer.core.styleDialog
+import com.guru.batteryoptimizer.utils.fitDrawableToText
+import com.guru.batteryoptimizer.utils.GuruAPIs
 import com.guru.batteryoptimizer.utils.hideSearchResultsFromView
 import com.guru.batteryoptimizer.utils.GuruFunctions.Fmt.fmt
-import com.guru.batteryoptimizer.utils.showSearchResultsInView
 import com.guru.batteryoptimizer.utils.SearchableFragment
 import com.guru.batteryoptimizer.utils.SearchItem
-import com.guru.batteryoptimizer.utils.SearchManager
-import com.guru.batteryoptimizer.utils.navigateToSearchResult
+import com.guru.batteryoptimizer.utils.showSearchResultsInView
 import com.guru.batteryoptimizer.widgets.CardItemView
+import com.guru.batteryoptimizer.widgets.SeekBarPlus
 import com.guru.batteryoptimizer.widgets.SwitchItemView
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Bundle
+import android.os.Process
 import android.view.LayoutInflater
-import android.view.Menu
-import android.view.MenuInflater
-import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.ImageButton
 import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.AppCompatCheckBox
 import androidx.appcompat.widget.AppCompatSpinner
 import androidx.appcompat.widget.AppCompatTextView
 import androidx.appcompat.widget.SeslProgressBar
-import androidx.core.content.ContextCompat
-import androidx.core.view.MenuProvider
+import androidx.appcompat.widget.SeslSeekBar
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
     private var dialog:              AlertDialog? = null
@@ -45,6 +63,7 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
     private var currentGpuTempC:     Float = 0f
     private var currentBatteryTempC: Float = 0f
     private var monitoringJob:       Job? = null
+    private var holdJob:             Job? = null
     private var searchContainerView: View? = null
     private var searchEmptyView:     AppCompatTextView? = null
     private var prevGpuFreq       = -1
@@ -60,28 +79,32 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
     private val corePairs         = mutableListOf<Pair<CoreViewHolder, CoreViewHolder>>()
     private val memoryPairs       = mutableListOf<Pair<MemoryViewHolder, MemoryViewHolder>>()
     private val viewScope get()   = viewLifecycleOwner.lifecycleScope
-    private val appState  get()   = (requireActivity() as MainActivity).appState
-    private val guru      get()   = (requireActivity() as MainActivity).guru
-    private val prevCpuTimes      = Array(8) { LongArray(2) }
+    private val main      get()   = requireActivity() as MainActivity
+    private val appState  get()   = main.appState
+    private val guru      get()   = main.guru
     private val prevCoreFreq      = IntArray(8) { -1 }
     private val prevCoreUsage     = IntArray(8) { -1 }
-    private lateinit var scrollView:        NestedScrollView
-    private lateinit var eCoreContainer:    LinearLayout
-    private lateinit var pCoreContainer:    LinearLayout
-    private lateinit var gpuFreq:           AppCompatTextView
-    private lateinit var gpuPercent:        AppCompatTextView
-    private lateinit var gpuProgress:       SeslProgressBar
-    private lateinit var showMemory:        CardItemView
-    private lateinit var spinnerMemory:     AppCompatSpinner
-    private lateinit var memoryContainer:   LinearLayout
-    private lateinit var tvCpuTemp:         AppCompatTextView
-    private lateinit var tvGpuTemp:         AppCompatTextView
-    private lateinit var tvBatteryTemp:     AppCompatTextView
-    private lateinit var switchFahrenheit:  SwitchItemView
-    private lateinit var batteryCapacity:   CardItemView
-    private lateinit var batteryHealth:     CardItemView
-    private lateinit var prefs:             SharedPreferences
-    private lateinit var memoryEntries:     Array<String>
+    private lateinit var scrollView:          NestedScrollView
+    private lateinit var eCoreContainer:      LinearLayout
+    private lateinit var pCoreContainer:      LinearLayout
+    private lateinit var gpuFreq:             AppCompatTextView
+    private lateinit var gpuPercent:          AppCompatTextView
+    private lateinit var gpuProgress:         SeslProgressBar
+    private lateinit var showMemory:          CardItemView
+    private lateinit var spinnerMemory:       AppCompatSpinner
+    private lateinit var memoryContainer:     LinearLayout
+    private lateinit var tvCpuTemp:           AppCompatTextView
+    private lateinit var tvGpuTemp:           AppCompatTextView
+    private lateinit var tvBatteryTemp:       AppCompatTextView
+    private lateinit var switchFahrenheit:    SwitchItemView
+    private lateinit var batteryCapacity:     CardItemView
+    private lateinit var batteryHealth:       CardItemView
+    private lateinit var prefs:               SharedPreferences
+    private lateinit var overlayModeCard:     CardItemView
+    private lateinit var overlayModeSpinner:  AppCompatSpinner
+    private lateinit var overlayModeEntries:  Array<String>
+    private lateinit var overlayTempsCard:    CardItemView
+    private var overlayShownPos = 2
     data class CoreViewHolder(
         val coreProgressBar: SeslProgressBar,
         val coreNameView: AppCompatTextView, val freqCoreView: AppCompatTextView, val percentCoreView: AppCompatTextView
@@ -94,6 +117,159 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
         private val ZRAM_ALG_REGEX  = "\\[(.*?)]".toRegex()
         private val WHITESPACE_REGEX = "\\s+".toRegex()
         private const val PROGRESS_MODE_STANDARD = 0
+        // Shared sampling
+        const val NEED_CPU = 1
+        const val NEED_GPU = 2
+        const val NEED_RAM = 4
+        const val NEED_CPU_TEMP = 8
+        const val NEED_GPU_TEMP = 16
+        const val NEED_BATT_TEMP = 32
+        private const val NEED_EXTRA = 64
+        const val FULL_MASK = 127
+        private const val INTERVAL_MS = 750L
+        private const val OVERLAY_INTERVAL_MS = 750L
+        private val sampleScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        private val _sample = MutableStateFlow<ParsedData?>(null)
+        val sample: StateFlow<ParsedData?> = _sample
+        private val kick = Channel<Unit>(Channel.CONFLATED)
+        private val prevCpuTimes = Array(8) { LongArray(2) }
+        private var fullUsers = 0
+        private var overlayUsers = 0
+        private var sampleJob: Job? = null
+        @Volatile private var cpuPrimed = false
+        @Volatile private var repeatSoon = false
+        private var cmdMask = -1
+        private var cmdText = ""
+        @Volatile var overlayNeeds = 0
+        @Volatile var screenOn = true
+        val rootLost = MutableStateFlow(false)
+
+        fun acquireSample(guru: GuruAPIs, full: Boolean) {
+            if (full) fullUsers++ else overlayUsers++
+            if (sampleJob?.isActive == true) {
+                kick.trySend(Unit)
+                return
+            }
+            kick.tryReceive()
+            sampleJob = sampleScope.launch {
+                while (isActive) {
+                    val fullNow = fullUsers > 0
+                    val needs = overlayNeeds
+                    if (screenOn && (fullNow || needs != 0)) {
+                        repeatSoon = false
+                        _sample.value = withContext(Dispatchers.IO) {
+                            val oldPriority = Process.getThreadPriority(Process.myTid())
+                            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+                            try { fetchSample(guru, fullNow, needs) } finally { Process.setThreadPriority(oldPriority) }
+                        }
+                        withTimeoutOrNull(if (repeatSoon) 30L else if (fullNow) INTERVAL_MS else OVERLAY_INTERVAL_MS) { kick.receive() }
+                    } else kick.receive()
+                }
+            }
+        }
+        fun releaseSample(full: Boolean) {
+            if (full) { if (fullUsers > 0) fullUsers-- } else if (overlayUsers > 0) overlayUsers--
+            if (fullUsers + overlayUsers == 0) {
+                sampleJob?.cancel()
+                sampleJob = null
+                cpuPrimed = false
+                _sample.value = null
+            }
+        }
+        fun kickSample() { kick.trySend(Unit) }
+        private fun commandFor(mask: Int): String {
+            if (mask == cmdMask) return cmdText
+            fun on(bit: Int) = (mask and bit) != 0
+            fun rd(path: String) = "read -r v < $path 2>/dev/null && echo \"\$v\" || echo 0\n"
+            val sb = StringBuilder()
+            sb.append("echo __FREQ__\n")
+            if (on(NEED_CPU)) sb.append("for f in /sys/devices/system/cpu/cpu[0-7]/cpufreq/scaling_cur_freq; do read -r v < \"\$f\" 2>/dev/null && echo \"\$v\" || echo 0; done\n")
+            sb.append("echo __GPU__\n")
+            if (on(NEED_GPU)) {
+                sb.append(rd("/sys/class/misc/mali0/device/utilization"))
+                sb.append(rd("/sys/class/misc/mali0/device/clock"))
+            }
+            sb.append("echo __TEMP__\n")
+            sb.append(if (on(NEED_CPU_TEMP)) rd("/sys/class/thermal/thermal_zone0/temp") else "echo 0\n")
+            sb.append(if (on(NEED_GPU_TEMP)) rd("/sys/class/thermal/thermal_zone2/temp") else "echo 0\n")
+            sb.append(if (on(NEED_BATT_TEMP)) rd("/sys/class/thermal/thermal_zone5/temp") else "echo 0\n")
+            sb.append("echo __STAT__\n")
+            if (on(NEED_CPU)) sb.append("while read -r n a b c d e f g h _; do case \"\$n\" in cpu[0-6]) echo \"\$n \$a \$b \$c \$d \$e \$f \$g \$h\";; cpu7) echo \"\$n \$a \$b \$c \$d \$e \$f \$g \$h\"; break;; esac; done < /proc/stat\n")
+            sb.append("echo __MEM__\n")
+            if (on(NEED_RAM)) {
+                val extra = on(NEED_EXTRA)
+                val keys = if (extra) "MemTotal:|MemAvailable:|SwapTotal:|SwapFree:" else "MemTotal:|MemAvailable:"
+                val last = if (extra) "SwapFree:" else "MemAvailable:"
+                sb.append("while read -r k v _; do case \"\$k\" in $keys) echo \"\$k \$v\"; [ \"\$k\" = $last ] && break;; esac; done < /proc/meminfo\n")
+            }
+            sb.append("echo __MEMFREQ__\n")
+            sb.append(
+                if (on(NEED_EXTRA)) "for f in /sys/class/devfreq/*mif*/cur_freq; do read -r v < \"\$f\" 2>/dev/null && echo \"\$v\" && break; done || echo 0\n"
+                else "echo 0\n"
+            )
+            sb.append("echo __ROOT__\n")
+            sb.append("[ -r /data/data ] && echo 1 || echo 0\n")
+            cmdMask = mask
+            cmdText = sb.toString()
+            return cmdText
+        }
+        private fun kbVal(key: String, lines: List<String>): Long = lines.firstOrNull { it.startsWith(key) }
+            ?.trim()?.split(WHITESPACE_REGEX)?.getOrNull(1)?.toLongOrNull() ?: 0L
+        private fun fetchSample(guru: GuruAPIs, full: Boolean, needs: Int): ParsedData? {
+            val want         = if (full) FULL_MASK else needs
+            val lines        = guru.exec(commandFor(want)).lines()
+            val idx          = listOf("__FREQ__", "__GPU__", "__TEMP__", "__STAT__", "__MEM__", "__MEMFREQ__", "__ROOT__").map { marker -> lines.indexOfFirst { it.trim() == marker } }
+            if (idx.any { it < 0 }) return null
+            val memFreqIdx   = idx[5]
+            val freqLines    = lines.subList(idx[0] + 1, idx[1])
+            val gpuLines     = lines.subList(idx[1] + 1, idx[2])
+            val tempLines    = lines.subList(idx[2] + 1, idx[3])
+            val statLines    = lines.subList(idx[3] + 1, idx[4])
+            val memLines     = lines.subList(idx[4] + 1, memFreqIdx)
+            val cpuFreqs     = (0..7).map { freqLines.getOrNull(it)?.trim()?.toLongOrNull()?.div(1000)?.toInt() ?: 0 }
+            val gpuUtil      = gpuLines.getOrNull(0)?.trim()?.toIntOrNull() ?: 0
+            val gpuClockMhz  = gpuLines.getOrNull(1)?.trim()?.toLongOrNull()?.div(1000)?.toInt() ?: 0
+            val cpuTempC     = (tempLines.getOrNull(0)?.trim()?.toFloatOrNull() ?: 0f) / 1000f
+            val gpuTempC     = (tempLines.getOrNull(1)?.trim()?.toFloatOrNull() ?: 0f) / 1000f
+            val batteryTempC = (tempLines.getOrNull(2)?.trim()?.toFloatOrNull() ?: 0f) / 1000f
+            val ramFreqMHz   = ((lines.getOrNull(memFreqIdx + 1)?.trim()?.toLongOrNull() ?: 0L) / 1000L).toInt()
+            val rootOk       = lines.getOrNull(idx[6] + 1)?.trim() != "0"
+            var mask         = want
+            val cpuUsages: List<Int>
+            if ((want and NEED_CPU) != 0) {
+                cpuUsages = parseProcStat(statLines)
+                if (!cpuPrimed) {
+                    cpuPrimed = true
+                    repeatSoon = true
+                    mask = mask and NEED_CPU.inv()
+                }
+            } else {
+                cpuPrimed = false
+                cpuUsages = List(8) { 0 }
+            }
+            return ParsedData(
+                cpuFreqs, cpuUsages, gpuUtil, gpuClockMhz, cpuTempC, gpuTempC, batteryTempC,
+                memLines, ramFreqMHz, kbVal("MemTotal:", memLines), kbVal("MemAvailable:", memLines), mask, rootOk
+            )
+        }
+        private fun parseProcStat(lines: List<String>): List<Int> {
+            val cpuUsages = IntArray(8)
+            for (i in 0..7) {
+                val line  = lines.firstOrNull { it.startsWith("cpu$i ") } ?: continue
+                val parts = line.trim().split(WHITESPACE_REGEX)
+                if (parts.size < 5) continue
+                fun part(n: Int) = parts.getOrNull(n)?.toLongOrNull() ?: 0L
+                val idle      = part(4) + part(5)
+                val busy      = part(1) + part(2) + part(3) + part(6) + part(7)
+                val total     = idle + busy
+                val dTotal    = total - prevCpuTimes[i][0]
+                val dIdle     = idle  - prevCpuTimes[i][1]
+                cpuUsages[i]  = if (dTotal > 0) ((dTotal - dIdle) * 100 / dTotal).toInt().coerceIn(0, 100) else 0
+                prevCpuTimes[i][0] = total
+                prevCpuTimes[i][1] = idle
+            }
+            return cpuUsages.toList()
+        }
     }
 
     // ======= Lifecycle =======
@@ -115,14 +291,9 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
         batteryCapacity     = view.findViewById(R.id.battery_cap)
         batteryHealth       = view.findViewById(R.id.battery_health)
         prefs               = requireContext().getSharedPreferences("guru_settings", Context.MODE_PRIVATE)
-        memoryEntries       = arrayOf(getString(R.string.device_spinner_show_memory_1), getString(R.string.device_spinner_show_memory_2))
+        val memoryEntries   = arrayOf(getString(R.string.device_spinner_show_memory_1), getString(R.string.device_spinner_show_memory_2))
         showMemoryUsed      = prefs.getBoolean("show_memory", true)
-        showMemory.isSummaryUserUpdatable = true
-        spinnerMemory.adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, memoryEntries).apply {
-            setDropDownViewResource(androidx.appcompat.R.layout.support_simple_spinner_dropdown_item)
-        }
-        spinnerMemory.setSelection(if (showMemoryUsed) 0 else 1, false)
-        showMemory.summary = memoryEntries[if (showMemoryUsed) 0 else 1]
+        initSpinner(spinnerMemory, showMemory, memoryEntries, if (showMemoryUsed) 0 else 1)
         spinnerMemory.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>, view: View?, position: Int, id: Long) {
                 showMemoryUsed = (position == 0)
@@ -133,13 +304,11 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
             }
             override fun onNothingSelected(parent: AdapterView<*>) {}
         }
-        showMemory.setOnClickListener { spinnerMemory.performClick() }
         appState.attachScroll("device_info", scrollView)
         if (!isHidden) {
             requireActivity().invalidateOptionsMenu()
-            (activity as? MainActivity)?.updateTitle(getString(R.string.device_toolbartitle))
-            requireActivity().removeMenuProvider(menuProvider)
-            requireActivity().addMenuProvider(menuProvider, viewLifecycleOwner)
+            main.updateTitle(getString(R.string.device_toolbartitle))
+            attachMenu(menuProvider)
         }
         buildCorePairs()
         buildMemoryPairs()
@@ -150,38 +319,196 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
         appState.onMonitoringReady    = { startMonitoring() }
         appState.onMonitoringError    = { showMonitorLostValues() }
         fun showCapacity() { batteryCapacity.summary = appState.batteryCapacityMah?.let { "${it.fmt()} mAh" } ?: "Unknown" }
-        fun showHealth()   { batteryHealth.summary = (requireActivity() as MainActivity).checks.batteryHealthText }
+        fun showHealth()   { batteryHealth.summary = main.checks.batteryHealthText }
         appState.onBatteryCapacityReady = { showCapacity() }
         appState.onBatteryHealthReady   = { showHealth() }
         showCapacity()
         showHealth()
+        setupOverlayOptions(view)
+    }
+    private fun initSpinner(spinner: AppCompatSpinner, card: CardItemView, entries: Array<String>, selected: Int) {
+        card.isSummaryUserUpdatable = true
+        spinner.adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, entries).apply {
+            setDropDownViewResource(androidx.appcompat.R.layout.support_simple_spinner_dropdown_item)
+        }
+        spinner.setSelection(selected, false)
+        card.summary = entries[selected]
+        card.setOnClickListener { spinner.performClick() }
+    }
+    private val overlayTempKeys = listOf("overlay_show_cpu_temp", "overlay_show_gpu_temp", "overlay_show_batt_temp")
+    private val overlayTempLabels = intArrayOf(R.string.device_overlay_cpuTemp, R.string.device_overlay_gpuTemp, R.string.device_overlay_batteryTemp)
+    private val overlaySwitchIds = listOf(
+        R.id.overlay_cpu_opt to "overlay_show_cpu",
+        R.id.overlay_gpu_opt to "overlay_show_gpu",
+        R.id.overlay_ram_opt to "overlay_show_ram"
+    )
+    private val overlayPrefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (OverlayService.running && key != null && (key == "overlay_compact" || key.startsWith("overlay_show_"))) syncOverlayUi(view)
+    }
+    private fun setupOverlayOptions(view: View) {
+        prefs.registerOnSharedPreferenceChangeListener(overlayPrefsListener)
+        overlayModeCard    = view.findViewById(R.id.overlay_mode_opt)
+        overlayModeSpinner = view.findViewById(R.id.overlay_mode_spinner)
+        overlayModeEntries = arrayOf(
+            getString(R.string.device_spinner_showoverlay_1), getString(R.string.device_spinner_showoverlay_2), getString(R.string.device_spinner_showoverlay_3)
+        )
+        overlayShownPos = 2
+        initSpinner(overlayModeSpinner, overlayModeCard, overlayModeEntries, 2)
+        overlayModeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>, v: View?, position: Int, id: Long) {
+                if (position != overlayShownPos) applyOverlayMode(view, position)
+            }
+            override fun onNothingSelected(parent: AdapterView<*>) {}
+        }
+        overlaySwitchIds.forEach { (id, key) ->
+            view.findViewById<SwitchItemView>(id).apply {
+                onCheckedChangedListener = null
+                isChecked = prefs.getBoolean(key, true)
+                onCheckedChangedListener = { sw, checked ->
+                    val compact = overlayShownPos == 0
+                    val othersActive = overlaySwitchIds.any { (_, k) -> k != key && prefs.getBoolean(k, true) } || (!compact && overlayTempKeys.any { prefs.getBoolean(it, true) })
+                    if (!checked && !othersActive) {
+                        sw.isChecked = true
+                        Toast.makeText(requireContext(), getString(R.string.device_overlay_min_one_toast), Toast.LENGTH_SHORT).show()
+                    } else prefs.edit().putBoolean(key, checked).apply()
+                }
+            }
+            view.findViewById<AppCompatCheckBox>(R.id.overlay_autodim_check).apply {
+                isChecked = prefs.getBoolean("overlay_autodim", true)
+                setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean("overlay_autodim", checked).apply() }
+            }
+        }
+        overlayTempsCard = view.findViewById(R.id.overlay_temps_opt)
+        overlayTempsCard.isSummaryUserUpdatable = true
+        overlayTempsCard.setOnClickListener {
+            if (dialog?.isShowing == true) return@setOnClickListener
+            main.isBlocked = true
+            showOverlayTempsDialog()
+        }
+        updateTempsSummary()
+        setupOverlaySlider(view, R.id.overlay_transparency_seek, R.id.overlay_transparency_value, R.id.overlay_transparency_down, R.id.overlay_transparency_up,
+            "overlay_transparency", 0, 50, 10)
+        viewScope.launch { OverlayService.runningState.collect { syncOverlayUi(view) } }
+    }
+    private fun setupOverlaySlider(view: View, seekId: Int, valueId: Int, downId: Int, upId: Int, key: String, min: Int, max: Int, def: Int) {
+        val bar = view.findViewById<SeekBarPlus>(seekId)
+        val tv  = view.findViewById<AppCompatTextView>(valueId)
+        bar.max = max
+        bar.min = min
+        bar.progress = prefs.getInt(key, def).coerceIn(min, max)
+        tv.text = "${bar.progress.fmt()}%"
+        bar.setMode(SeslSeekBar.MODE_EXPAND)
+        bar.setTickMark(null)
+        bar.setOnSeekBarChangeListener(object : SeslSeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeslSeekBar, progress: Int, fromUser: Boolean) {
+                tv.text = "${progress.fmt()}%"
+                if (fromUser) prefs.edit().putInt(key, progress).apply()
+            }
+            override fun onStartTrackingTouch(seekBar: SeslSeekBar) {}
+            override fun onStopTrackingTouch(seekBar: SeslSeekBar) {}
+        })
+        fun step(delta: Int) {
+            val v = (bar.progress + delta).coerceIn(min, max)
+            if (v == bar.progress) return
+            bar.progress = v
+            tv.text = "${v.fmt()}%"
+            prefs.edit().putInt(key, v).apply()
+        }
+        setupHoldButton(view.findViewById(downId)) { step(-1) }
+        setupHoldButton(view.findViewById(upId))   { step(1) }
+    }
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupHoldButton(button: View, action: () -> Unit) {
+        button.setOnClickListener { action() }
+        button.setOnLongClickListener {
+            holdJob?.cancel()
+            holdJob = viewScope.launch {
+                var interval = 300L
+                while (isActive) {
+                    action()
+                    delay(interval)
+                    interval = (interval * 0.85f).toLong().coerceAtLeast(25L)
+                }
+            }
+            true
+        }
+        button.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) holdJob?.cancel()
+            false
+        }
+    }
+    // Overlay Window Mode Behavior
+    private fun applyOverlayMode(root: View, position: Int) {
+        val appContext = requireContext().applicationContext
+        if (position == 2) {
+            OverlayController.stop(appContext)
+            renderOverlayMode(root, 2)
+            return
+        }
+        OverlayService.setCompactMode(prefs, position == 0)
+        renderOverlayMode(root, position)
+        if (!OverlayService.running) {
+            viewScope.launch {
+                if (!OverlayController.start(appContext, guru)) syncOverlayUi(root)
+            }
+        }
+    }
+    private fun syncOverlayUi(root: View?) {
+        root ?: return
+        if (!::overlayModeCard.isInitialized) return
+        renderOverlayMode(root, if (!OverlayService.running) 2 else if (prefs.getBoolean("overlay_compact", false)) 0 else 1)
+    }
+    private fun renderOverlayMode(root: View, position: Int) {
+        overlayShownPos = position
+        overlayModeCard.summary = overlayModeEntries[position]
+        if (overlayModeSpinner.selectedItemPosition != position) overlayModeSpinner.setSelection(position, false)
+        refreshOverlaySwitches(root)
+        setOverlayOptionsEnabled(root, position)
+        if (position == 0 && appState.fragmentDialog == AppState.FragmentDialog.DEVICE_OVERLAY_TEMPS && dialog?.isShowing == true) dismissActiveDialog()
+    }
+    private fun refreshOverlaySwitches(root: View) {
+        overlaySwitchIds.forEach { (id, key) ->
+            val sw = root.findViewById<SwitchItemView>(id) ?: return@forEach
+            val listener = sw.onCheckedChangedListener
+            sw.onCheckedChangedListener = null
+            sw.isChecked = prefs.getBoolean(key, true)
+            sw.onCheckedChangedListener = listener
+        }
+        updateTempsSummary()
+    }
+    private fun setOverlayOptionsEnabled(root: View, position: Int) {
+        val on = position != 2
+        val compact = position == 0
+        val a = if (on) 1f else 0.4f
+        overlaySwitchIds.forEach { (id, _) -> root.findViewById<SwitchItemView>(id)?.isEnabled = on }
+        root.findViewById<CardItemView>(R.id.overlay_temps_opt)?.isEnabled = on && !compact
+        root.findViewById<SeekBarPlus>(R.id.overlay_transparency_seek)?.isEnabled = on
+        root.findViewById<AppCompatTextView>(R.id.overlay_transparency_title)?.alpha = a
+        root.findViewById<AppCompatTextView>(R.id.overlay_transparency_value)?.alpha = a
+        root.findViewById<ImageButton>(R.id.overlay_transparency_down)?.apply { isEnabled = on; alpha = a }
+        root.findViewById<ImageButton>(R.id.overlay_transparency_up)?.apply { isEnabled = on; alpha = a }
+        root.findViewById<AppCompatCheckBox>(R.id.overlay_autodim_check)?.apply { isEnabled = on; alpha = a }
     }
     override fun onStart() {
         super.onStart()
         appState.restoreScroll("device_info")
-        val step = appState.currentCheckStep
-        if (appState.checksPassed || step.ordinal >= AppState.CheckStep.CHECKING_SETTINGS.ordinal || appState.monitoringReadyFlag) {startMonitoring()}
-        if (appState.lostRootDetected) { appState.onMonitoringError?.invoke() }
+        if (appState.checksPassed || appState.currentCheckStep.ordinal >= AppState.CheckStep.CHECKING_SETTINGS.ordinal || appState.monitoringReadyFlag) startMonitoring()
+        if (appState.lostRootDetected) appState.onMonitoringError?.invoke()
     }
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
         if (hidden) {
-            (activity as? MainActivity)?.resetScroll(scrollView)
-            requireActivity().removeMenuProvider(menuProvider)
+            main.resetScroll(scrollView)
+            main.removeMenuProvider(menuProvider)
         } else {
-            requireActivity().removeMenuProvider(menuProvider)
-            requireActivity().addMenuProvider(menuProvider, viewLifecycleOwner)
-            (activity as? MainActivity)?.animateToolbar(false, getString(R.string.device_toolbartitle), 0)
-            val mainActivity = activity as? MainActivity ?: return
-            if (mainActivity.appState.isSearchModeActive) {
-                val query = mainActivity.appState.searchQuery
-                if (query.isBlank()) { showSearchResults(emptyList(), isInitialState = true) }
-                else { showSearchResults(SearchManager.search(query)) }
-            }
+            attachMenu(menuProvider)
+            main.animateToolbar(false, getString(R.string.device_toolbartitle), 0)
+            main.refreshSearchOnShow(this)
         }
     }
     override fun onStop() {
         super.onStop()
+        holdJob?.cancel()
         appState.saveScroll("device_info")
         stopMonitoring()
     }
@@ -191,8 +518,8 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
             dialog?.dismiss()
         }
         super.onDestroyView()
-        monitoringJob?.cancel()
-        monitoringJob = null
+        prefs.unregisterOnSharedPreferenceChangeListener(overlayPrefsListener)
+        stopMonitoring()
         searchContainerView             = null
         searchEmptyView                 = null
         appState.onMonitoringReady      = null
@@ -206,9 +533,8 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
         dialogScrollView  = null
     }
     // ======= Progress Mode =======
-    private fun isMonetActive(): Boolean = !android.provider.Settings.Secure.getString(requireContext().contentResolver, "theme_customization_overlay_packages").isNullOrEmpty()
     private fun applyProgressMode(bar: SeslProgressBar, circle: Boolean) {
-        val monet = isMonetActive()
+        val monet = requireContext().isMonetActive()
         bar.setMode(when {
             circle && monet -> SeslProgressBar.MODE_CIRCLE
             circle          -> SeslProgressBar.MODE_GRADIENT_CIRCLE
@@ -220,19 +546,15 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
     // ======= Monitoring =======
     private fun startMonitoring() {
         refreshZramAlgorithm()
-        if (monitoringJob?.isActive == true) return
-        monitoringJob = viewScope.launch {
-            readProcStat()
-            delay(30)
-            while (isActive) {
-                fetchAndUpdateAll()
-                delay(750)
-            }
-        }
+        if (monitoringJob != null) return
+        acquireSample(guru, full = true)
+        monitoringJob = viewScope.launch { sample.collect { p -> if (p != null && p.mask == FULL_MASK) applyParsed(p) } }
     }
     private fun stopMonitoring() {
+        if (monitoringJob == null) return
         monitoringJob?.cancel()
         monitoringJob = null
+        releaseSample(full = true)
     }
     private fun resetMemoryCache() {
         prevMemUsed    = -1L
@@ -274,142 +596,61 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
     }
     private fun refreshZramAlgorithm() {
         viewScope.launch {
-            val raw = withContext(Dispatchers.IO) {guru.exec("cat /sys/block/zram0/comp_algorithm 2>/dev/null || echo N/A")}
+            val raw = withContext(Dispatchers.IO) { guru.exec("cat /sys/block/zram0/comp_algorithm 2>/dev/null || echo N/A") }
             appState.zramAlgorithm = ZRAM_ALG_REGEX.find(raw.trim())?.groupValues?.getOrNull(1)?.uppercase() ?: "N/A"
-            if (lastMemLines.isNotEmpty() && !appState.lostRootDetected) {updateMemoryData(lastMemLines, lastRamFreqMHz)}
+            if (lastMemLines.isNotEmpty() && !appState.lostRootDetected) updateMemoryData(lastMemLines, lastRamFreqMHz)
         }
     }
 
     // ======= Values (CPU/GPU/Memory/Battery) =======
-    private data class ParsedData(
-        val cpuFreqs: List<Int>, val statLines: List<String>,
+    data class ParsedData(
+        val cpuFreqs: List<Int>, val cpuUsages: List<Int>,
         val gpuUtil: Int, val gpuClockMhz: Int,
         val cpuTempC: Float, val gpuTempC: Float, val batteryTempC: Float,
-        val memLines: List<String>, val ramFreqMHz: Int
+        val memLines: List<String>, val ramFreqMHz: Int,
+        val memTotalKb: Long, val memAvailKb: Long,
+        val mask: Int,
+        val rootOk: Boolean = true
     )
-    private suspend fun fetchAndUpdateAll() {
-        val parsed  = withContext(Dispatchers.IO) {
-            val raw = guru.exec("""
-                echo __FREQ__
-                for f in /sys/devices/system/cpu/cpu[0-7]/cpufreq/scaling_cur_freq; do read -r v < "${'$'}f" 2>/dev/null && echo "${'$'}v" || echo 0; done
-                echo __GPU__
-                read -r v < /sys/class/misc/mali0/device/utilization 2>/dev/null && echo "${'$'}v" || echo 0
-                read -r v < /sys/class/misc/mali0/device/clock       2>/dev/null && echo "${'$'}v" || echo 0
-                echo __TEMP__
-                read -r v < /sys/class/thermal/thermal_zone0/temp    2>/dev/null && echo "${'$'}v" || echo 0
-                read -r v < /sys/class/thermal/thermal_zone2/temp    2>/dev/null && echo "${'$'}v" || echo 0
-                read -r v < /sys/class/thermal/thermal_zone5/temp    2>/dev/null && echo "${'$'}v" || echo 0
-                echo __STAT__
-                grep "^cpu[0-7] " /proc/stat
-                echo __MEM__
-                grep -E "^(MemTotal|MemAvailable|SwapTotal|SwapFree):" /proc/meminfo
-                echo __MEMFREQ__
-                for f in /sys/class/devfreq/*mif*/cur_freq; do read -r v < "${'$'}f" 2>/dev/null && echo "${'$'}v" && break; done || echo 0
-            """.trimIndent())
-            val lines        = raw.lines()
-            val idx          = listOf("__FREQ__", "__GPU__", "__TEMP__", "__STAT__", "__MEM__", "__MEMFREQ__").map {marker -> lines.indexOfFirst {it.trim() == marker}}
-            if (idx.any { it < 0 }) return@withContext null
-            val memFreqIdx   = idx[5]
-            val freqLines    = lines.subList(idx[0] + 1, idx[1])
-            val gpuLines     = lines.subList(idx[1] + 1, idx[2])
-            val tempLines    = lines.subList(idx[2] + 1, idx[3])
-            val statLines    = lines.subList(idx[3] + 1, idx[4])
-            val memLines     = lines.subList(idx[4] + 1, memFreqIdx)
-            val cpuFreqs     = (0..7).map { freqLines.getOrNull(it)?.trim()?.toLongOrNull()?.div(1000)?.toInt() ?: 0 }
-            val gpuUtil      = gpuLines.getOrNull(0)?.trim()?.toIntOrNull() ?: 0
-            val gpuClockMhz  = gpuLines.getOrNull(1)?.trim()?.toLongOrNull()?.div(1000)?.toInt() ?: 0
-            val cpuTempC     = (tempLines.getOrNull(0)?.trim()?.toFloatOrNull() ?: 0f) / 1000f
-            val gpuTempC     = (tempLines.getOrNull(1)?.trim()?.toFloatOrNull() ?: 0f) / 1000f
-            val batteryTempC = (tempLines.getOrNull(2)?.trim()?.toFloatOrNull() ?: 0f) / 1000f
-            val ramFreqKHz   = lines.getOrNull(memFreqIdx + 1)?.trim()?.toLongOrNull() ?: 0L
-            val ramFreqMHz   = (ramFreqKHz / 1000L).toInt()
-            ParsedData(cpuFreqs, statLines, gpuUtil, gpuClockMhz, cpuTempC, gpuTempC, batteryTempC, memLines, ramFreqMHz)
-        } ?: return
-        yield()
-        val cpuUsages = parseProcStat(parsed.statLines)
-        for (i in 0..7) updateCoreData(i, parsed.cpuFreqs[i], cpuUsages[i])
-        updateGpuData(parsed.gpuClockMhz, parsed.gpuUtil)
-        updateMemoryData(parsed.memLines, parsed.ramFreqMHz)
-        updateTemperatures(parsed.cpuTempC, parsed.gpuTempC, parsed.batteryTempC)
-    }
-    private suspend fun readProcStat() {
-        val raw = withContext(Dispatchers.IO) { guru.exec("grep \"^cpu[0-7] \" /proc/stat") }
-        parseProcStat(raw.lines())
-    }
-    private fun parseProcStat(lines: List<String>): IntArray {
-        val cpuUsages = IntArray(8)
-        for (i in 0..7) {
-            val line  = lines.firstOrNull { it.startsWith("cpu$i ") } ?: continue
-            val parts = line.trim().split(WHITESPACE_REGEX)
-            if (parts.size < 5) continue
-            fun part(n: Int) = parts.getOrNull(n)?.toLongOrNull() ?: 0L
-            val idle      = part(4) + part(5)
-            val busy      = part(1) + part(2) + part(3) + part(6) + part(7)
-            val total     = idle + busy
-            val prevTotal = prevCpuTimes[i][0]
-            val prevIdle  = prevCpuTimes[i][1]
-            val dTotal    = total - prevTotal
-            val dIdle     = idle  - prevIdle
-            cpuUsages[i]  = if (dTotal > 0) ((dTotal - dIdle) * 100 / dTotal).toInt().coerceIn(0, 100) else 0
-            prevCpuTimes[i][0] = total
-            prevCpuTimes[i][1] = idle
-        }
-        return cpuUsages
+    private fun applyParsed(p: ParsedData) {
+        for (i in 0..7) updateCoreData(i, p.cpuFreqs[i], p.cpuUsages[i])
+        updateGpuData(p.gpuClockMhz, p.gpuUtil)
+        updateMemoryData(p.memLines, p.ramFreqMHz)
+        updateTemperatures(p.cpuTempC, p.gpuTempC, p.batteryTempC)
     }
 
     // ======= Restore Dialog =======
     private fun restoreDialogIfNeeded() {
         if (dialog?.isShowing == true) return
-        if (appState.fragmentDialog == AppState.FragmentDialog.DEVICE_INFO) showInfoDialog(restoreScrollY = appState.fragmentDialogScrollY, isRestore = true)
+        when (appState.fragmentDialog) {
+            AppState.FragmentDialog.DEVICE_INFO          -> showInfoDialog(restoreScrollY = appState.fragmentDialogScrollY, isRestore = true)
+            AppState.FragmentDialog.DEVICE_OVERLAY_TEMPS -> showOverlayTempsDialog(isRestore = true)
+            else -> {}
+        }
     }
     private fun clearDialogState() {
         appState.fragmentDialog        = AppState.FragmentDialog.NONE
         appState.fragmentDialogScrollY = 0
+        appState.pendingOverlayTemps   = null
     }
-    private fun clearInfoDialogState() {if (appState.fragmentDialog == AppState.FragmentDialog.DEVICE_INFO) clearDialogState()}
+    private fun clearInfoDialogState() {
+        if (appState.fragmentDialog == AppState.FragmentDialog.DEVICE_INFO || appState.fragmentDialog == AppState.FragmentDialog.DEVICE_OVERLAY_TEMPS) clearDialogState()
+    }
 
     // ======= Dismiss Dialog (for Root Checker) =======
-    fun dismissActiveDialog(onDismissed: (() -> Unit)? = null): Boolean {
-        val wasShowing = dialog?.isShowing == true
-        if (wasShowing && onDismissed != null) {
-            dialog?.setOnDismissListener {
-                clearDialogState()
-                onDismissed()
-            }
-        }
-        dialog?.dismiss()
-        dialog           = null
-        dialogScrollView = null
-        return wasShowing
-    }
+    fun dismissActiveDialog(onDismissed: (() -> Unit)? = null): Boolean =
+        dismissDialogWithHook(dialog, onDismissed) { clearDialogState() }.also { dialog = null; dialogScrollView = null }
 
     // ======= Menu Helper =======
-    private val menuProvider = object : MenuProvider {
-        override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) { menuInflater.inflate(R.menu.header_buttons, menu) }
-        override fun onMenuItemSelected(menuItem: MenuItem): Boolean {
-            return when (menuItem.itemId) {
-                R.id.search_fragment -> {
-                    (requireActivity() as MainActivity).showSearchDialog()
-                    true
-                }
-                R.id.info_fragment -> {
-                    if (dialog?.isShowing == true) return true
-                    (requireActivity() as MainActivity).isBlocked = true
-                    showInfoDialog()
-                    true
-                }
-                else -> false
-            }
-        }
-    }
+    private val menuProvider = menuProviderFor({ main }, { dialog?.isShowing == true }) { showInfoDialog() }
     // ======= Info Dialog =======
     private fun showInfoDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) {
-        if ((requireActivity() as MainActivity).checks.lostRootDetected) return
+        if (main.checks.lostRootDetected) return
         appState.fragmentDialog = AppState.FragmentDialog.DEVICE_INFO
         val builder     = AlertDialog.Builder(requireContext())
-        val titleView   = layoutInflater.cloneInContext(builder.context).inflate(R.xml.dialog_icon_title, null)
+        val titleView   = inflateDialogView(builder, R.xml.dialog_icon_title)
         val titleText   = titleView.findViewById<AppCompatTextView>(R.id.dialog_title).apply { text = getString(R.string.device_infotitle) }
-        val messageView = layoutInflater.cloneInContext(builder.context).inflate(R.xml.dialog_message, null)
+        val messageView = inflateDialogView(builder, R.xml.dialog_message)
         messageView.findViewById<AppCompatTextView>(R.id.dialog_message).text = getString(R.string.device_infomsg)
         applyDialogIcon(titleText, R.drawable.ic_dialog_info)
         val scrollView  = setupScrollIndicators(messageView)
@@ -422,14 +663,76 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
             }
             .create()
         dialog = info
-        info.seslSetBackgroundBlurEnabled(true)
-        info.window?.setBackgroundDrawableResource(androidx.appcompat.R.drawable.sesl_dialog_inset_background)
+        info.styleDialog()
         info.setOnDismissListener { if (isAdded) clearInfoDialogState() }
         info.show()
         if (isRestore) info.window?.setWindowAnimations(R.style.DialogAnimationNoEnter)
-        (requireActivity() as MainActivity).checks.attachFocusCheck(info)
+        main.checks.attachFocusCheck(info)
         if (restoreScrollY > 0) scrollView?.post { scrollView.scrollTo(0, restoreScrollY) }
         dialogScrollView = scrollView
+    }
+
+    // ======= Overlay Temps Dialog =======
+    private fun updateTempsSummary() {
+        val names = overlayTempKeys.mapIndexedNotNull { i, k -> if (prefs.getBoolean(k, true)) getString(overlayTempLabels[i]) else null }
+        val list = when (names.size) {
+            0    -> getString(R.string.device_overlaytemps_none)
+            1    -> names[0]
+            else -> getString(R.string.device_overlaytemps_and, names.dropLast(1).joinToString(getString(R.string.device_overlaytemps_sep)), names.last())
+        }
+        overlayTempsCard.summary = getString(R.string.device_overlaytemps_selected, list)
+    }
+    private fun showOverlayTempsDialog(isRestore: Boolean = false) {
+        if (main.checks.lostRootDetected) return
+        appState.fragmentDialog = AppState.FragmentDialog.DEVICE_OVERLAY_TEMPS
+        val sel = appState.pendingOverlayTemps?.takeIf { isRestore } ?: BooleanArray(overlayTempKeys.size) { prefs.getBoolean(overlayTempKeys[it], true) }
+        appState.pendingOverlayTemps = sel
+        val builder   = AlertDialog.Builder(requireContext())
+        val titleView = inflateDialogView(builder, R.xml.dialog_icon_title)
+        val titleText = titleView.findViewById<AppCompatTextView>(R.id.dialog_title).apply { text = getString(R.string.device_overlaytemps_dialogtitle) }
+        applyDialogIcon(titleText, R.drawable.ic_thermal)
+        val messageView = inflateDialogView(builder, R.xml.dialog_message)
+        messageView.findViewById<AppCompatTextView>(R.id.dialog_message).text = getString(R.string.device_overlaytemps_message)
+        setupScrollIndicators(messageView)
+        val textGap = (5 * resources.displayMetrics.density).toInt()
+        messageView.setPadding(messageView.paddingLeft, messageView.paddingTop, messageView.paddingRight, 0)
+        messageView.findViewById<AppCompatTextView>(R.id.dialog_message).let { it.setPadding(it.paddingLeft, it.paddingTop, it.paddingRight, textGap) }
+        val list = ListView(builder.context).apply {
+            choiceMode = ListView.CHOICE_MODE_MULTIPLE
+            divider = null
+            adapter = ArrayAdapter(builder.context, androidx.appcompat.R.layout.select_dialog_multichoice_material, Array(sel.size) { getString(overlayTempLabels[it]) })
+            sel.forEachIndexed { i, on -> setItemChecked(i, on) }
+            setOnItemClickListener { _, _, pos, _ ->
+                sel[pos] = isItemChecked(pos)
+                if (!sel[pos] && sel.none { it } && overlaySwitchIds.none { (_, k) -> prefs.getBoolean(k, true) }) {
+                    sel[pos] = true
+                    setItemChecked(pos, true)
+                    Toast.makeText(requireContext(), getString(R.string.device_overlay_min_one_toast), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val content = LinearLayout(builder.context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(messageView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = resources.getDimensionPixelSize(androidx.appcompat.R.dimen.sesl_dialog_body_text_padding_bottom)
+            })
+        }
+        val d = builder
+            .setCustomTitle(titleView)
+            .setView(content)
+            .setNegativeButton(getString(R.string.dialog_btn_cancel), null)
+            .setPositiveButton(getString(R.string.dialog_btn_ok)) { _, _ ->
+                prefs.edit().apply { overlayTempKeys.forEachIndexed { i, k -> putBoolean(k, sel[i]) } }.apply()
+                updateTempsSummary()
+            }
+            .create()
+        dialog = d
+        d.styleDialog()
+        d.setOnDismissListener { if (isAdded) clearInfoDialogState() }
+        d.show()
+        if (isRestore) d.window?.setWindowAnimations(R.style.DialogAnimationNoEnter)
+        main.checks.attachFocusCheck(d)
     }
 
     // ======= Setup =======
@@ -445,9 +748,8 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
     }
 
     // ======= Temperature Conversion =======
-    private fun celsiusToFahrenheit(celsius: Float): Float = (celsius * 9 / 5) + 32
     private fun updateTempDisplay() {
-        fun temp(celsius: Float) = if (useFahrenheit) "${celsiusToFahrenheit(celsius).fmt()} °F" else "${celsius.fmt()} °C"
+        fun temp(celsius: Float) = if (useFahrenheit) "${((celsius * 9 / 5) + 32).fmt()} °F" else "${celsius.fmt()} °C"
         tvCpuTemp.text     = temp(currentCpuTempC)
         tvGpuTemp.text     = temp(currentGpuTempC)
         tvBatteryTemp.text = temp(currentBatteryTempC)
@@ -489,17 +791,8 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
     }
 
     // ======= Separator Icons =======
-    private fun AppCompatTextView.fitDrawableToText(extraDp: Float = 0f) {
-        val extraPx = (extraDp * resources.displayMetrics.density).toInt()
-        val sizePx  = textSize.toInt() + extraPx
-        compoundDrawablesRelative[0]?.let { drawable ->
-            drawable.setBounds(0, 0, sizePx, sizePx)
-            drawable.setTint(currentTextColor)
-            setCompoundDrawablesRelative(drawable, null, null, null)
-        }
-    }
     private fun fixSeparatorIcons(view: View) {
-        listOf(R.id.sep_cpu_usage, R.id.sep_gpu_usage, R.id.sep_memory_usage, R.id.sep_thermal, R.id.sep_battery_info)
+        listOf(R.id.sep_cpu_usage, R.id.sep_gpu_usage, R.id.sep_memory_usage, R.id.sep_thermal, R.id.sep_battery_info, R.id.sep_overlay)
             .forEach { id -> view.findViewById<AppCompatTextView>(id)?.fitDrawableToText(extraDp = 8f) }
     }
 
@@ -512,8 +805,6 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
         percentMemoryView.text     = "${percent.fmt()}%"
         memoryProgressBar.progress = percent
     }
-    private fun kbVal(key: String, lines: List<String>): Long = lines.firstOrNull { it.startsWith(key) }
-        ?.trim()?.split(WHITESPACE_REGEX)?.getOrNull(1)?.toLongOrNull() ?: 0L
     fun updateCoreData(coreIndex: Int, coreFrequencyMHz: Int, cpuUsagePercent: Int) {
         val freqChanged  = prevCoreFreq[coreIndex]  != coreFrequencyMHz
         val usageChanged = prevCoreUsage[coreIndex] != cpuUsagePercent
@@ -521,9 +812,8 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
         prevCoreFreq[coreIndex]  = coreFrequencyMHz
         prevCoreUsage[coreIndex] = cpuUsagePercent
         val pairCpuIndex = coreIndex / 2
-        val isCoreLeft   = (coreIndex % 2 == 0)
         if (pairCpuIndex in corePairs.indices) {
-            val cpuHolder = if (isCoreLeft) corePairs[pairCpuIndex].first else corePairs[pairCpuIndex].second
+            val cpuHolder = if (coreIndex % 2 == 0) corePairs[pairCpuIndex].first else corePairs[pairCpuIndex].second
             if (freqChanged)  cpuHolder.freqCoreView.text = mhzText(coreFrequencyMHz)
             if (usageChanged) {
                 cpuHolder.percentCoreView.text     = "${cpuUsagePercent.fmt()}%"
@@ -584,34 +874,6 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
         currentGpuTempC     = gpuTempC
         currentBatteryTempC = batteryTempC
         updateTempDisplay()
-    }
-
-    // ======= Dialog Helpers =======
-    private fun applyDialogIcon(titleText: AppCompatTextView, drawableRes: Int, paddingDp: Float = 8f) {
-        ContextCompat.getDrawable(requireContext(), drawableRes)?.let { drawable ->
-            val fm       = titleText.paint.fontMetricsInt
-            val baseSize = (-fm.ascent + fm.descent) + fm.leading
-            val size     = (baseSize * 1.2f).toInt()
-            val offsetV  = ((size - baseSize) / 2)
-            drawable.setBounds(0, -offsetV, size, size - offsetV)
-            drawable.setTint(titleText.currentTextColor)
-            titleText.setCompoundDrawablesRelative(drawable, null, null, null)
-            titleText.compoundDrawablePadding = (paddingDp * resources.displayMetrics.density).toInt()
-        }
-    }
-
-    // ======= Scroll Indicators =======
-    private fun setupScrollIndicators(messageView: View): NestedScrollView? {
-        val scrollView      = messageView.findViewById<NestedScrollView>(R.id.dialog_scroll) ?: return null
-        val indicatorTop    = messageView.findViewById<View>(R.id.scrollIndicatorUp)
-        val indicatorBottom = messageView.findViewById<View>(R.id.scrollIndicatorDown)
-        fun update() {
-            indicatorTop.visibility    = if (scrollView.canScrollVertically(-1)) View.VISIBLE else View.GONE
-            indicatorBottom.visibility = if (scrollView.canScrollVertically(1))  View.VISIBLE else View.GONE
-        }
-        scrollView.post { update() }
-        scrollView.setOnScrollChangeListener(NestedScrollView.OnScrollChangeListener { _, _, _, _, _ -> update() })
-        return scrollView
     }
 
     // ======= Search Results Function =======

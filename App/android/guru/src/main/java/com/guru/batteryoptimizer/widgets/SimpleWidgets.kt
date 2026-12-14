@@ -5,7 +5,9 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import androidx.appcompat.widget.AppCompatTextView
+import androidx.appcompat.widget.SeslLinearLayoutCompat
 import androidx.appcompat.widget.SeslSeekBar
 import androidx.appcompat.widget.TooltipCompat
 import androidx.core.widget.TextViewCompat
@@ -19,10 +21,8 @@ class SeekBarPlus @JvmOverloads constructor(
     defStyleAttr: Int = androidx.appcompat.R.attr.seekBarStyle
 ) : SeslSeekBar(context, attrs, defStyleAttr) {
     init {
-        if (attrs != null) {
-            val a = context.obtainStyledAttributes(attrs, intArrayOf(android.R.attr.min), 0, 0)
-            try { if (a.hasValue(0)) min = a.getInt(0, 0) } finally { a.recycle() }
-        }
+        val a = context.obtainStyledAttributes(attrs, intArrayOf(android.R.attr.min), 0, 0)
+        try { if (a.hasValue(0)) min = a.getInt(0, 0) } finally { a.recycle() }
     }
 }
 
@@ -37,4 +37,24 @@ class SectionSeparator @JvmOverloads constructor(
         minHeight = (20 * d).toInt()
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
     }
+}
+
+// Support Groups Behavior
+fun View.refreshSupportGroups() {
+    if (this !is ViewGroup || this is ListItemView || this is UpdatableWidget) return
+    for (i in 0 until childCount) getChildAt(i).refreshSupportGroups()
+    if (this !is SeslLinearLayoutCompat) return
+    val kids = (0 until childCount).map { getChildAt(it) }
+    fun isDivider(v: View) = v.javaClass == View::class.java
+    fun shown(v: View) = !isDivider(v) && v.visibility != View.GONE
+    val last = kids.indexOfLast(::shown)
+    var before = false
+    kids.forEachIndexed { i, v ->
+        if (isDivider(v)) v.visibility = if (before && i < last) View.VISIBLE else View.GONE
+        else if (shown(v)) before = true
+    }
+    visibility = if (last >= 0) View.VISIBLE else View.GONE
+    val p = parent as? ViewGroup ?: return
+    val idx = p.indexOfChild(this)
+    if (idx > 0) (p.getChildAt(idx - 1) as? SectionSeparator)?.visibility = visibility
 }

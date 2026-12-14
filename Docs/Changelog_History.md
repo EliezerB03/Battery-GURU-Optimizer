@@ -1,5 +1,13 @@
 # 📝 Changelog History
 
+### 4.2
+
+* Added customizable overlay window feature
+* Added Android 12 / One UI 4 support
+* Refactored and improved 'Battery optimizations mode on apps' option
+* Improved various checker for ROOT/Unsupported options or features
+* Various optimizations and bug fixes
+
 ### 4.1
 
 * UI theme updated to One UI 9 design

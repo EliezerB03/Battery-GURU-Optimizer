@@ -9,19 +9,17 @@ Application to improve battery efficiency on Samsung devices running One UI soft
 [![LicenseGPL2.0](https://custom-icon-badges.demolab.com/badge/-GPL2.0-orange?style=for-the-badge&logo=law&logoColor=orange&label=LICENSE&labelColor=gray&color=orange)](https://opensource.org/license/lgpl-2-0)
 
 ## 📱 Requirements
-* Android 13/One UI 5+ ROMs
+* Android 12/One UI 4+ ROMs
 * Device Supported: Samsung Galaxy S9/S9+/Note9/Note10 Lite (Exynos 9810)
 * Kernel Supported: Apollo v6.5+/DS-ACK 1.0+ Kernels or Kernels Based on them
 * ROOT access via KernelSU/Next/Apatch/Magisk
 
 ## 🧩 Features
-* App with customizable settings based on One UI theme
-* General undervoltage optimizations
-* CPU clock limited: LITTLE/BIG (1690 Mhz)
-* Power efficient enabled
-* Storage optimizations
-* ZRAM optimizations
-* More tweaks/optimizations
+* App based on One UI theme (compatible with color palette)
+* Customizable CPU frequency settings (LITTLE/BIG)
+* Customizable undervolt settings for each component (CPU, GPU, GPU, RAM, etc.)
+* Optimization settings for CPU, GPU, RAM, and more
+* More features to discover!
 
 ## 🖼️ Screenshots
 <fieldset>
@@ -35,7 +33,6 @@ Application to improve battery efficiency on Samsung devices running One UI soft
     </tr>
 </table>
 </fieldset>
-
 <fieldset>
 <legend><b>Dark Theme</b></legend>
 <table>

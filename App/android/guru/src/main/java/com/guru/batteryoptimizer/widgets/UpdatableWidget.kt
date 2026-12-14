@@ -38,13 +38,11 @@ class UpdatableWidget @JvmOverloads constructor(context: Context, attrs: Attribu
     init {
         var layoutResId = 0
         var initialShowWidget = true
-        if (attrs != null) {
-            val a = context.obtainStyledAttributes(attrs, R.styleable.UpdatableWidget)
-            try {
-                layoutResId = a.getResourceId(R.styleable.UpdatableWidget_widgetLayout, 0)
-                initialShowWidget = a.getBoolean(R.styleable.UpdatableWidget_showWidget, true)
-            } finally { a.recycle() }
-        }
+        val a = context.obtainStyledAttributes(attrs, R.styleable.UpdatableWidget)
+        try {
+            layoutResId = a.getResourceId(R.styleable.UpdatableWidget_widgetLayout, 0)
+            initialShowWidget = a.getBoolean(R.styleable.UpdatableWidget_showWidget, true)
+        } finally { a.recycle() }
         widgetFrame = FrameLayout(context).apply {
             layoutParams = LayoutParams(
                 LayoutParams.WRAP_CONTENT,
@@ -73,7 +71,7 @@ class UpdatableWidget @JvmOverloads constructor(context: Context, attrs: Attribu
         mainChild?.let { child ->
             val reserve = if (showWidget && widgetFrame.childCount > 0) {
                 measureChild(widgetFrame, widthMeasureSpec, heightMeasureSpec)
-                widgetFrame.measuredWidth + ((widgetFrame.layoutParams as? ViewGroup.MarginLayoutParams)?.marginEnd ?: 0)
+                widgetFrame.measuredWidth + widgetMarginEnd
             } else 0
             if (reserve != lastAppliedReserve) {
                 lastAppliedReserve = reserve

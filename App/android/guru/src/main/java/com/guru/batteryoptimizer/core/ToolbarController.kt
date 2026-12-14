@@ -1,6 +1,7 @@
-package com.guru.batteryoptimizer.widgets
+package com.guru.batteryoptimizer.core
 import com.guru.batteryoptimizer.R
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.Rect
@@ -28,6 +29,7 @@ import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.appbar.CollapsingToolbarLayout
 import com.google.android.material.oneui.floatingactioncontainer.FloatingBottomLayout
 import com.google.android.material.oneui.floatingactioncontainer.FloatingToolbarLayout
+import kotlin.math.abs
 
 class ToolbarController(
     private val activity: AppCompatActivity, val appBarLayout: AppBarLayout,
@@ -36,6 +38,16 @@ class ToolbarController(
 ) { enum class SearchModeOnBackBehavior { DISMISS, CLEAR_DISMISS }
 
     // ======= States =======
+    private val tabContainer: View? by lazy { activity.findViewById(R.id.sesl_floating_bottom_layout) }
+    private val searchContainer: FloatingBottomLayout by lazy { activity.findViewById(R.id.search_floating_bottom_layout) }
+    private val navHost: View by lazy { activity.findViewById(R.id.nav_host_fragment) }
+    private val searchBaseWidth: Int by lazy { searchContainer.layoutParams.width }
+    private val searchExpandedWidthDp = 390f
+    private val searchExpandedSideMarginDp = 15f
+    private val searchTextSizeSp = 15f
+    private val searchFadeDuration = 250L
+    private val searchFadeInterpolator = PathInterpolator(0.33f, 0f, 0.67f, 1f)
+    val bottomBarSideMarginDp = 5f
     private var backBehavior = SearchModeOnBackBehavior.DISMISS
     private var onEndCallback: ((SearchView) -> Unit)? = null
     private var wasExpanded = false
@@ -55,18 +67,17 @@ class ToolbarController(
     private var imeAnimating = false
     private var imeClosingFired = false
     private var prevIme = 0
+    private var searchBarExpanded = false
+    private var searchWidthAnimator: ValueAnimator? = null
+    private var imeFallbackAnimator: ValueAnimator? = null
+    private var appliedIme = 0
+    private var searchPlateInset = -1
     var holdTitleRestore = false
     var enterSwapDelayMs = 125L
     var exitSwapDelayMs = 125L
     var onImeClosing: ((Int) -> Unit)? = null
     var isSearchMode: Boolean = false
         private set
-    private val tabContainer: View? by lazy { activity.findViewById(R.id.sesl_floating_bottom_layout) }
-    private val searchContainer: FloatingBottomLayout by lazy { activity.findViewById(R.id.search_floating_bottom_layout) }
-    private val navHost: View by lazy { activity.findViewById(R.id.nav_host_fragment) }
-    private val searchTextSizeSp = 15f
-    private val searchFadeDuration = 250L
-    private val searchFadeInterpolator = PathInterpolator(0.33f, 0f, 0.67f, 1f)
 
     // ======= Callbacks / Guards =======
     private val dragCallback = object : AppBarLayout.Behavior.DragCallback() {override fun canDrag(appBarLayout: AppBarLayout): Boolean = !collapseLocked}
@@ -102,7 +113,7 @@ class ToolbarController(
     private val searchTextSizeGuard = ViewTreeObserver.OnPreDrawListener {
         val searchText = searchView.seslGetAutoCompleteView()
         val target = searchTextSizePx()
-        if (Math.abs(searchText.textSize - target) > 0.5f) {
+        if (abs(searchText.textSize - target) > 0.5f) {
             searchText.setTextSize(TypedValue.COMPLEX_UNIT_PX, target)
             return@OnPreDrawListener false
         }
@@ -116,6 +127,7 @@ class ToolbarController(
     private val imeAnimationCallback = object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
         override fun onPrepare(animation: WindowInsetsAnimationCompat) {
             if (isSearchMode && (animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+                imeFallbackAnimator?.cancel()
                 imeAnimating = true
                 imeClosingFired = false
                 prevIme = ViewCompat.getRootWindowInsets(searchView)?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0
@@ -323,9 +335,66 @@ class ToolbarController(
         }
     }
     private fun applyImeInset(ime: Int) {
+        appliedIme = ime
         val nav = searchNavInset.coerceAtLeast(0)
         searchContainer.translationY = -(ime - nav).coerceAtLeast(0).toFloat()
         navHost.updatePadding(bottom = ime)
+    }
+    private fun animateImeInset(target: Int) {
+        imeFallbackAnimator?.cancel()
+        val from = appliedIme
+        if (from == target || !searchContainer.isShown) {
+            applyImeInset(target)
+            return
+        }
+        val opening = target > from
+        imeFallbackAnimator = ValueAnimator.ofInt(from, target).apply {
+            duration = if (opening) 275L else 340L
+            interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+            addUpdateListener { applyImeInset(it.animatedValue as Int) }
+            start()
+        }
+    }
+    private fun setSearchBarExpanded(expanded: Boolean) {
+        if (searchBarExpanded == expanded) return
+        searchBarExpanded = expanded
+        fitSearchBarWidth(animate = true)
+    }
+    private fun measureSearchPlateInset(): Int {
+        if (searchPlateInset < 0) {
+            val plate = searchView.findViewById<View>(androidx.appcompat.R.id.search_plate)
+            if (plate != null && plate.width > 0 && searchView.width > 0) {
+                searchPlateInset = (searchView.width - plate.width).coerceIn(0, (24f * activity.resources.displayMetrics.density).toInt())
+            }
+        }
+        return searchPlateInset.coerceAtLeast(0)
+    }
+    private fun fitSearchBarWidth(animate: Boolean = false) {
+        val base = searchBaseWidth
+        val parentView = searchContainer.parent as? View ?: return
+        if (parentView.width <= 0 || base <= 0) return
+        val density = activity.resources.displayMetrics.density
+        val bottomMargin = 2 * (bottomBarSideMarginDp * density).toInt()
+        val available = parentView.width - parentView.paddingLeft - parentView.paddingRight - bottomMargin + measureSearchPlateInset()
+        val expandedMax = (searchExpandedWidthDp * density).toInt()
+        val fitted = minOf(expandedMax, available)
+        val expandedLimit = available + bottomMargin - 2 * (searchExpandedSideMarginDp * density).toInt()
+        val expanded = minOf(expandedMax, expandedLimit)
+        val collapsed = minOf(base, (fitted * base.toFloat() / expandedMax).toInt(), expanded)
+        val target = (if (searchBarExpanded) expanded else collapsed).coerceAtLeast(0)
+        val lp = searchContainer.layoutParams
+        if (animate && searchContainer.isShown && searchContainer.width > 0 && lp.width != target) {
+            searchWidthAnimator?.cancel()
+            searchWidthAnimator = ValueAnimator.ofInt(searchContainer.width, target).apply {
+                duration = searchFadeDuration
+                interpolator = searchFadeInterpolator
+                addUpdateListener { searchContainer.layoutParams = searchContainer.layoutParams.apply { width = it.animatedValue as Int } }
+                start()
+            }
+        } else if (searchWidthAnimator?.isRunning != true && lp.width != target) {
+            lp.width = target
+            searchContainer.layoutParams = lp
+        }
     }
     private fun syncSearchInsets() {
         if (!isSearchMode) return
@@ -339,11 +408,16 @@ class ToolbarController(
             searchContainer.setPadding(0, shadow, 0, nav + shadow * 2)
             searchContainer.setWindowBottomInset(nav)
         }
-        if (imeAnimating) return
         val ime = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        setSearchBarExpanded(insets.isVisible(WindowInsetsCompat.Type.ime()))
+        fitSearchBarWidth()
+        if (imeAnimating) return
         val imeChanged = ime != lastImeInset
         if (imeChanged) lastImeInset = ime
-        if (navChanged || imeChanged) applyImeInset(lastImeInset.coerceAtLeast(0))
+        if (navChanged) {
+            imeFallbackAnimator?.cancel()
+            applyImeInset(lastImeInset.coerceAtLeast(0))
+        } else if (imeChanged) animateImeInset(lastImeInset.coerceAtLeast(0))
     }
 
     // ======= Search Scroll / Floating Bars =======
@@ -467,6 +541,9 @@ class ToolbarController(
         searchNavInset = -1
         lastImeInset = -1
         imeAnimating = false
+        searchWidthAnimator?.cancel()
+        imeFallbackAnimator?.cancel()
+        searchBarExpanded = false
         syncSearchInsets()
         searchContainer.translationY = 0f
         searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
@@ -500,6 +577,8 @@ class ToolbarController(
         val vto = searchView.viewTreeObserver
         if (vto.isAlive) vto.removeOnPreDrawListener(imeBackGuard)
         imeAnimating = false
+        imeFallbackAnimator?.cancel()
+        appliedIme = 0
         navHost.updatePadding(bottom = 0)
         searchNavInset = -1
         lastImeInset = -1

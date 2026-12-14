@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:clipToPadding="true"
-    android:paddingBottom="@dimen/sesl_dialog_body_text_padding_bottom"
+    android:paddingBottom="15dp"
     android:minHeight="48dp">
     <ImageView
         android:id="@+id/scrollIndicatorUp"
@@ -28,8 +28,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:textSize="@dimen/sesl_dialog_body_text_size"
-            android:textColor="?android:attr/textColorPrimary" 
-            android:paddingBottom="@dimen/sesl_dialog_body_text_padding_bottom"
+            android:textColor="?android:attr/textColorPrimary"
+            android:paddingBottom="5dp"
             android:paddingStart="@dimen/sesl_dialog_body_text_scroll_padding_start"
             android:paddingEnd="@dimen/sesl_dialog_body_text_scroll_padding_end" />
     </androidx.core.widget.NestedScrollView>

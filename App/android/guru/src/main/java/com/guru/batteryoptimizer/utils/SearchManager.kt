@@ -1,13 +1,13 @@
 package com.guru.batteryoptimizer.utils
-import com.guru.batteryoptimizer.MainActivity
 import com.guru.batteryoptimizer.R
+import com.guru.batteryoptimizer.MainActivity
+import com.guru.batteryoptimizer.core.ToolbarController
 import com.guru.batteryoptimizer.fragments.AboutGuru
 import com.guru.batteryoptimizer.fragments.AdvancedSettings
 import com.guru.batteryoptimizer.fragments.DeviceStatus
 import com.guru.batteryoptimizer.fragments.GeneralSettings
 import com.guru.batteryoptimizer.widgets.CardItemView
 import com.guru.batteryoptimizer.widgets.ListItemView
-import com.guru.batteryoptimizer.widgets.ToolbarController
 
 import android.content.Context
 import android.content.res.TypedArray
@@ -37,6 +37,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
 import androidx.fragment.app.Fragment
 import com.google.android.material.appbar.AppBarLayout
+import kotlin.math.abs
 
 // ======= Search Data =======
 data class SearchItem(val title: String, val tabIndex: Int, val viewId: Int)
@@ -48,10 +49,8 @@ object SearchManager {
     }
     fun isEmpty(): Boolean = items.isEmpty()
     fun search(query: String): List<SearchItem> {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return emptyList()
-        val q = trimmed.lowercase()
-        return items.filter { it.title.lowercase().contains(q) }
+        val q = query.trim()
+        return if (q.isEmpty()) emptyList() else items.filter { it.title.contains(q, ignoreCase = true) }
     }
 }
 
@@ -65,6 +64,8 @@ interface SearchableFragment {
 private val TAB_TITLES    = listOf(R.string.device_toolbartitle, R.string.general_toolbartitle, R.string.advanced_toolbartitle, R.string.about_toolbartitle)
 private val TAB_FRAGMENTS = listOf(DeviceStatus::class.java, GeneralSettings::class.java, AdvancedSettings::class.java, AboutGuru::class.java)
 private fun tabTag(tab: Int): String? = TAB_FRAGMENTS.getOrNull(tab)?.simpleName
+private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+private const val WRAP  = ViewGroup.LayoutParams.WRAP_CONTENT
 
 // ======= Theme Helper =======
 private inline fun <T> Context.themeAttr(attr: Int, read: (TypedArray) -> T): T {
@@ -79,11 +80,10 @@ fun Context.getColorPrimaryCompat(): Int {
     return typedValue.data
 }
 fun highlightQuery(text: String, query: String, context: Context): CharSequence {
-    val trimmedQuery = query.trim()
-    if (trimmedQuery.isBlank()) return text
+    val lowerQuery = query.trim().lowercase()
+    if (lowerQuery.isEmpty()) return text
     val spannable = SpannableString(text)
     val lowerText = text.lowercase()
-    val lowerQuery = trimmedQuery.lowercase()
     val color = context.getColorPrimaryCompat()
     var startIndex = lowerText.indexOf(lowerQuery)
     while (startIndex >= 0) {
@@ -102,15 +102,13 @@ private fun View.keepCenteredOnScreen() {
         val window = rootView
         if (width > 0 && height > 0 && window.width > 0) {
             getLocationInWindow(loc)
-            val barHeight = window.findViewById<View>(R.id.search_view)?.height?.takeIf { it > 0 }?: (52f * resources.displayMetrics.density).toInt()
+            val barHeight = window.findViewById<View>(R.id.search_view)?.height?.takeIf { it > 0 } ?: (52f * resources.displayMetrics.density).toInt()
             val bottomInset = ViewCompat.getRootWindowInsets(this)
                 ?.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())?.bottom ?: 0
-            val untranslatedLeft = loc[0] - translationX
-            val untranslatedTop = loc[1] - translationY
-            val targetX = window.width / 2f - (untranslatedLeft + width / 2f)
-            val targetY = -(untranslatedTop + barHeight + bottomInset) / 2f
-            if (Math.abs(targetX - translationX) > 1f) translationX = targetX
-            if (Math.abs(targetY - translationY) > 1f) translationY = targetY
+            val targetX = window.width / 2f - (loc[0] - translationX + width / 2f)
+            val targetY = -(loc[1] - translationY + barHeight + bottomInset) / 2f
+            if (abs(targetX - translationX) > 1f) translationX = targetX
+            if (abs(targetY - translationY) > 1f) translationY = targetY
         }
         true
     }
@@ -122,8 +120,7 @@ private fun View.keepCenteredOnScreen() {
 
 // ======= Separator Icon Helper =======
 fun AppCompatTextView.fitDrawableToText(extraDp: Float = 0f) {
-    val extraPx = (extraDp * resources.displayMetrics.density).toInt()
-    val sizePx  = textSize.toInt() + extraPx
+    val sizePx = textSize.toInt() + (extraDp * resources.displayMetrics.density).toInt()
     compoundDrawablesRelative[0]?.let { drawable ->
         drawable.setBounds(0, 0, sizePx, sizePx)
         drawable.setTint(currentTextColor)
@@ -134,70 +131,65 @@ fun AppCompatTextView.fitDrawableToText(extraDp: Float = 0f) {
 // ======= Search UI Builder =======
 fun buildSearchResultsView(fragment: Fragment, results: List<SearchItem>, query: String, onItemClick: (SearchItem) -> Unit): View {
     val context = fragment.requireContext()
-    val dm = fragment.resources.displayMetrics
-    val heightDp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1f, dm).toInt()
+    val heightDp = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1f, fragment.resources.displayMetrics).toInt()
     val scrollView = (LayoutInflater.from(context).inflate(R.xml.search_results_view, null) as NestedScrollView).apply {
-        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        layoutParams = FrameLayout.LayoutParams(MATCH, MATCH)
         isNestedScrollingEnabled = true
         overScrollMode = View.OVER_SCROLL_ALWAYS
         isFillViewport = true
     }
-    val innerLayout = scrollView.findViewById<LinearLayout>(R.id.search_results_container)
     val groupRoot = (LayoutInflater.from(context).inflate(R.layout.search_rounded_group, null) as LinearLayout).apply {
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
     }
     groupRoot.findViewById<AppCompatTextView>(R.id.sep_search_results)?.fitDrawableToText(extraDp = 8f)
     val roundedLayout = groupRoot.findViewById<SeslLinearLayoutCompat>(R.id.search_rounded_group).apply {
         orientation = LinearLayout.VERTICAL
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
         setBackgroundColor(context.themeAttr(android.R.attr.colorBackground) { it.getColor(0, 0) })
     }
     results.forEachIndexed { index, item ->
         if (index > 0) {
-            View(context).apply {
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, heightDp)
+            roundedLayout.addView(View(context).apply {
+                layoutParams = LinearLayout.LayoutParams(MATCH, heightDp)
                 background = context.themeAttr(android.R.attr.listDivider) { it.getDrawable(0) }
-            }.also { roundedLayout.addView(it) }
+            })
         }
-        CardItemView(context).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        roundedLayout.addView(CardItemView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(MATCH, WRAP)
             title = highlightQuery(item.title, query, context)
             summary = TAB_TITLES.getOrNull(item.tabIndex)?.let { fragment.getString(it) } ?: ""
             isClickable = true
             isFocusable = true
             isEnabled = true
             setOnTouchListener { _, event ->
-                if (android.os.Build.VERSION.SDK_INT >= 29) {dispatchTouchEvent(event)}
+                if (android.os.Build.VERSION.SDK_INT >= 29) { dispatchTouchEvent(event) }
                 false
             }
             setOnClickListener { onItemClick(item) }
-        }.also { roundedLayout.addView(it) }
+        })
     }
-    innerLayout.addView(groupRoot, 0)
+    scrollView.findViewById<LinearLayout>(R.id.search_results_container).addView(groupRoot, 0)
     return scrollView
 }
-private fun buildSearchMessageView(context: Context, @StringRes textRes: Int): AppCompatTextView {
-    return AppCompatTextView(context).apply {
-        setText(textRes)
-        textSize = 16f
-        gravity = Gravity.CENTER
-        layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        setTextColor(context.themeAttr(android.R.attr.textColorSecondary) { it.getColor(0, Color.GRAY) })
-        keepCenteredOnScreen()
-    }
+private fun buildSearchMessageView(context: Context, @StringRes textRes: Int) = AppCompatTextView(context).apply {
+    setText(textRes)
+    textSize = 16f
+    gravity = Gravity.CENTER
+    layoutParams = FrameLayout.LayoutParams(MATCH, MATCH)
+    setTextColor(context.themeAttr(android.R.attr.textColorSecondary) { it.getColor(0, Color.GRAY) })
+    keepCenteredOnScreen()
 }
 fun buildSearchEmptyView(context: Context): AppCompatTextView = buildSearchMessageView(context, R.string.search_no_results)
 fun buildSearchInitialView(context: Context): AppCompatTextView = buildSearchMessageView(context, R.string.search_type_to_search)
 
 // ======= Search Mode Controller =======
 fun MainActivity.startSearchModeUI(animate: Boolean = true, showKeyboard: Boolean = false) {
-    val toolbar: ToolbarController = toolbarLayout
     val restoring = appState.isSearchModeActive
     searchResultNavigating = false
     holdSearchFade = false
     searchResultsAnimationsEnabled = animate
     try {
-        toolbar.startSearchMode(
+        toolbarLayout.startSearchMode(
             onBackBehavior = ToolbarController.SearchModeOnBackBehavior.DISMISS,
             onQuery = { query: String, _: Boolean ->
                 appState.searchQuery = query
@@ -209,7 +201,7 @@ fun MainActivity.startSearchModeUI(animate: Boolean = true, showKeyboard: Boolea
                 if (appState.searchQuery.isNotEmpty()) {
                     searchView.setQuery(appState.searchQuery, false)
                     handleSearchQuery(appState.searchQuery)
-                } else {handleSearchQuery("", collapse = false)}
+                } else handleSearchQuery("", collapse = false)
             },
             onEnd = { _: SearchView ->
                 appState.isSearchModeActive = false
@@ -319,8 +311,7 @@ fun MainActivity.preShowSearchResultFades(item: SearchItem, fragView: View?) {
 }
 fun MainActivity.navigateToSearchResult(item: SearchItem) {
     TAB_TITLES.getOrNull(item.tabIndex)?.let { updateTitle(getString(it)) }
-    val bottomTab = findViewById<View>(R.id.bottom_tab)
-    bottomTab.postDelayed({
+    findViewById<View>(R.id.bottom_tab).postDelayed({
         val wasSameTab = item.tabIndex == appState.selectedTab
         val previousFragment = getActiveSearchFragment()
         selectTab(item.tabIndex)
@@ -348,14 +339,9 @@ fun MainActivity.navigateToSearchResult(item: SearchItem) {
                 target.post {
                     val abl = toolbarLayout.appBarLayout
                     val plan = planSearchScroll(target, scroll, fragView, null)
-                    val innerView = when (target) {
-                        is ListItemView -> target.container
-                        else -> {
-                            val ta = target.context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
-                            if (target.background == null) target.background = ta.getDrawable(0)
-                            ta.recycle()
-                            target
-                        }
+                    val innerView = if (target is ListItemView) target.container else {
+                        if (target.background == null) target.background = target.context.themeAttr(android.R.attr.selectableItemBackground) { it.getDrawable(0) }
+                        target
                     }
                     var lastY = scroll.scrollY
                     var stableCount = 0
@@ -364,7 +350,7 @@ fun MainActivity.navigateToSearchResult(item: SearchItem) {
                             val currentY = scroll.scrollY
                             if (currentY == lastY) stableCount++ else stableCount = 0
                             lastY = currentY
-                            val done = if (plan.needsScroll) (Math.abs(currentY - plan.destY) <= 1 || stableCount >= 10) else stableCount >= 2
+                            val done = if (plan.needsScroll) (abs(currentY - plan.destY) <= 1 || stableCount >= 10) else stableCount >= 2
                             if (done) {
                                 abl.seslAllowStartNestedScroll(true)
                                 clearPreFades()
@@ -373,7 +359,7 @@ fun MainActivity.navigateToSearchResult(item: SearchItem) {
                                         is ListItemView -> {
                                             val bg = innerView.background
                                             bg?.state = intArrayOf(android.R.attr.state_pressed, android.R.attr.state_enabled)
-                                            innerView.postDelayed({bg?.state = intArrayOf(android.R.attr.state_enabled)}, 500)
+                                            innerView.postDelayed({ bg?.state = intArrayOf(android.R.attr.state_enabled) }, 500)
                                         }
                                         is Button -> {
                                             innerView.isPressed = true
@@ -386,13 +372,12 @@ fun MainActivity.navigateToSearchResult(item: SearchItem) {
                                         }
                                     }
                                 }, 350)
-                                return
-                            } else { scroll.postDelayed(this, 16) }
+                            } else scroll.postDelayed(this, 16)
                         }
                     }
                     preShowFades(plan.preTop, plan.preBottom)
                     scroll.postDelayed({ clearPreFades() }, 2500)
-                    val startAnim = Runnable {
+                    scroll.postDelayed({
                         if ((plan.goDown || plan.keepHide) && !plan.hidden) abl.seslSetHide(true, true)
                         else if (plan.goUp && !plan.keepHide && (plan.hidden || plan.expanded)) abl.setExpanded(false, true)
                         if (plan.needsScroll) {
@@ -401,8 +386,7 @@ fun MainActivity.navigateToSearchResult(item: SearchItem) {
                             scroll.smoothScrollTo(0, plan.destY)
                         }
                         scroll.post(runnable)
-                    }
-                    scroll.postDelayed(startAnim, 50)
+                    }, 50)
                 }
             }
         }, 400)
@@ -419,19 +403,14 @@ fun Fragment.showSearchResultsInView(
 ): Pair<View?, AppCompatTextView?> {
     val root = requireView() as ViewGroup
     val main = activity as? MainActivity
-    val query = main?.appState?.searchQuery.orEmpty()
     val scroll = root.findViewById<NestedScrollView>(R.id.scroll_view)
     val entering = searchResultsAnimationsEnabled && scroll.visibility == View.VISIBLE && currentContainer == null && currentEmpty == null
     currentContainer?.let { it.animate().cancel(); root.removeView(it) }
     currentEmpty?.let { it.animate().cancel(); root.removeView(it) }
-    val newView: View
-    val result: Pair<View?, AppCompatTextView?>
-    if (results.isEmpty()) {
-        val emptyView = if (isInitialState) buildSearchInitialView(requireContext()) else buildSearchEmptyView(requireContext())
-        newView = emptyView
-        result = Pair(null, emptyView)
+    val result: Pair<View?, AppCompatTextView?> = if (results.isEmpty()) {
+        null to (if (isInitialState) buildSearchInitialView(requireContext()) else buildSearchEmptyView(requireContext()))
     } else {
-        val containerView = buildSearchResultsView(this, results, query) { item ->
+        buildSearchResultsView(this, results, main?.appState?.searchQuery.orEmpty()) { item ->
             searchResultNavigating = true
             (activity as? MainActivity)?.let { act ->
                 act.toolbarLayout.holdTitleRestore = item.tabIndex != act.appState.selectedTab
@@ -441,10 +420,9 @@ fun Fragment.showSearchResultsInView(
                 act.toolbarLayout.endSearchMode()
                 act.navigateToSearchResult(item)
             }
-        }
-        newView = containerView
-        result = Pair(containerView, null)
+        } to null
     }
+    val newView = result.first ?: result.second!!
     scroll.animate().cancel()
     if (entering) {
         newView.alpha = 0f

@@ -11,10 +11,10 @@ android {
     }
     defaultConfig {
         applicationId = "com.guru.batteryoptimizer"
-        minSdk = 33
+        minSdk = 31
         targetSdk = 36
-        versionName = "4.1"
-        versionCode = 41000
+        versionName = "4.2"
+        versionCode = 42000
         ndk {
             abiFilters += "arm64-v8a"
         }
@@ -91,10 +91,10 @@ configurations.all {
 }
 dependencies {
     //sesl material
-    implementation("sesl.com.google.android.material:material:1.14.0+1.0.47-sesl9+rev8")
+    implementation("sesl.com.google.android.material:material:1.14.0+1.0.47-sesl9+rev14")
     //sesl androidx
-    implementation("sesl.androidx.appcompat:appcompat:1.8.0+1.0.38-sesl9+rev4")
-    implementation("sesl.androidx.core:core:1.19.0+1.0.29-sesl9+rev3")
+    implementation("sesl.androidx.appcompat:appcompat:1.8.0+1.0.38-sesl9+rev8")
+    implementation("sesl.androidx.core:core:1.19.0+1.0.29-sesl9+rev6")
     implementation("sesl.androidx.fragment:fragment:1.9.0+1.0.6-sesl9+rev1")
     //others
     implementation("androidx.core:core-splashscreen:1.2.0")

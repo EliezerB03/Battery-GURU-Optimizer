@@ -9,8 +9,8 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.widget.LinearLayout
-import androidx.appcompat.widget.AppCompatTextView
 import androidx.appcompat.animation.SeslRecoilAnimator
+import androidx.appcompat.widget.AppCompatTextView
 import androidx.appcompat.widget.SeslLinearLayoutCompat
 import androidx.appcompat.widget.SwitchCompat
 
@@ -149,6 +149,7 @@ class SwitchItemView @JvmOverloads constructor(
 ) : ListItemView(context, attrs, defStyleAttr) {
     var onCheckedChangedListener: ((SwitchItemView, Boolean) -> Unit)? = null
     private var externalClickListener: OnClickListener? = null
+    private val hit = Rect()
     var isChecked: Boolean
         get() = switchView.isChecked
         set(value) { if (switchView.isChecked != value) switchView.isChecked = value }
@@ -166,8 +167,8 @@ class SwitchItemView @JvmOverloads constructor(
     }
     override fun setOnClickListener(l: OnClickListener?) { externalClickListener = l }
     override fun isFeedbackTarget(ev: MotionEvent): Boolean {
-        val r = Rect(0, 0, switchView.width, switchView.height)
-        offsetDescendantRectToMyCoords(switchView, r)
-        return !r.contains(ev.x.toInt(), ev.y.toInt())
+        hit.set(0, 0, switchView.width, switchView.height)
+        offsetDescendantRectToMyCoords(switchView, hit)
+        return !hit.contains(ev.x.toInt(), ev.y.toInt())
     }
 }

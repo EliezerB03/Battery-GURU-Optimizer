@@ -38,13 +38,23 @@
                     app:showBottomDivider="false"
                     app:title="@string/general_option_optimizeapps"/>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?android:attr/listDivider"/>
-                <com.guru.batteryoptimizer.widgets.SwitchItemView
-                    android:id="@+id/battapps_opt"
+                <FrameLayout
+                    android:id="@+id/battappsmode_opt"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    app:showTopDivider="false"
-                    app:showBottomDivider="false"
-                    app:title="@string/general_option_battapps"/>
+                    android:layout_height="wrap_content">
+                    <com.guru.batteryoptimizer.widgets.CardItemView
+                        android:id="@+id/battappsmode_card"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        app:showTopDivider="false"
+                        app:showBottomDivider="false"
+                        app:title="@string/general_option_battapps"/>
+                    <androidx.appcompat.widget.AppCompatSpinner
+                        android:id="@+id/battappsmode_spinner"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:visibility="invisible"/>
+                </FrameLayout>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?android:attr/listDivider"/>
                 <com.guru.batteryoptimizer.widgets.SwitchItemView
                     android:id="@+id/cachedapps_opt"
@@ -211,60 +221,66 @@
                     app:title="@string/general_option_batteryprotect"/>
                 <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?android:attr/listDivider"/>
                 <LinearLayout
+                    android:id="@+id/container_batterycharginglitmit"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:paddingStart="17dp"
-                    android:paddingEnd="17dp"
-                    android:paddingTop="15dp"
-                    android:paddingBottom="25dp">
-                    <androidx.appcompat.widget.AppCompatTextView
-                        android:id="@+id/tvBattLimitTitle"
-                        android:layout_width="0dp"
+                    android:orientation="vertical">
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/general_seekbar_battlimittitle"
-                        android:textColor="?android:attr/textColorPrimary"
-                        android:textSize="14sp"/>
-                    <androidx.appcompat.widget.AppCompatTextView
-                        android:id="@+id/tvBattLevel"
-                        android:layout_width="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingStart="17dp"
+                        android:paddingEnd="17dp"
+                        android:paddingTop="15dp"
+                        android:paddingBottom="25dp">
+                        <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/tvBattLimitTitle"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/general_seekbar_battlimittitle"
+                            android:textColor="?android:attr/textColorPrimary"
+                            android:textSize="14sp"/>
+                        <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/tvBattLevel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:textColor="?attr/colorPrimary"
+                            android:textStyle="bold"
+                            android:textSize="14sp"/>
+                    </LinearLayout>
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:textColor="?attr/colorPrimary"
-                        android:textStyle="bold"
-                        android:textSize="14sp"/>
-                </LinearLayout>
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:paddingStart="25dp"
-                    android:paddingEnd="25dp"
-                    android:paddingBottom="25dp"
-                    android:gravity="center_vertical">
-                    <ImageButton
-                        android:id="@+id/btnBattLevelDown"
-                        android:layout_width="32dp"
-                        android:layout_height="32dp"
-                        android:background="@drawable/seekbar_btn_bg"
-                        android:src="@drawable/ic_seekbar_minus"
-                        android:scaleType="center"
-                        android:contentDescription="Decrease"/>
-                    <com.guru.batteryoptimizer.widgets.SeekBarPlus
-                        android:id="@+id/seekBarBattLevel"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:max="95"
-                        android:min="80"/>
-                    <ImageButton
-                        android:id="@+id/btnBattLevelUp"
-                        android:layout_width="32dp"
-                        android:layout_height="32dp"
-                        android:background="@drawable/seekbar_btn_bg"
-                        android:src="@drawable/ic_seekbar_plus"
-                        android:scaleType="center"
-                        android:contentDescription="Increase"/>
+                        android:orientation="horizontal"
+                        android:paddingStart="25dp"
+                        android:paddingEnd="25dp"
+                        android:paddingBottom="25dp"
+                        android:gravity="center_vertical">
+                        <ImageButton
+                            android:id="@+id/btnBattLevelDown"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:background="@drawable/seekbar_btn_bg"
+                            android:src="@drawable/ic_seekbar_minus"
+                            android:scaleType="center"
+                            android:contentDescription="Decrease"/>
+                        <com.guru.batteryoptimizer.widgets.SeekBarPlus
+                            android:id="@+id/seekBarBattLevel"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:max="95"
+                            android:min="80"/>
+                        <ImageButton
+                            android:id="@+id/btnBattLevelUp"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:background="@drawable/seekbar_btn_bg"
+                            android:src="@drawable/ic_seekbar_plus"
+                            android:scaleType="center"
+                            android:contentDescription="Increase"/>
+                    </LinearLayout>
                 </LinearLayout>
             </androidx.appcompat.widget.SeslLinearLayoutCompat>
             <!-- ====== SpaceBottom Reserved ====== -->

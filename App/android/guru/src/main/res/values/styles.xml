@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Splash -->
+    <style name="OneUITheme.NoActionBar.Launch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/round_and_bgcolor</item>
+        <item name="postSplashScreenTheme">@style/OneUITheme</item>
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@color/round_and_bgcolor</item>
+        <item name="android:navigationBarColor">@color/round_and_bgcolor</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
     <!-- App theme -->
     <style name="OneUITheme" parent="Theme.AppCompat.Light.NoActionBar">
         <item name="android:listChoiceBackgroundIndicator">?attr/listChoiceBackgroundIndicator</item>
@@ -48,19 +61,6 @@
     <style name="OneUI.ContainedPrimaryColorButtonTheme" parent="@style/OneUI.ContainedButtonTheme">
         <item name="android:textColor">@color/btn_contained_primary_text</item>
         <item name="colorButtonNormal">@color/selector_enabled_disabled_primary_color</item>
-    </style>
-    <!-- Splash -->
-    <style name="OneUITheme.NoActionBar.Launch" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenAnimatedIcon">@drawable/splash</item>
-        <item name="windowSplashScreenBackground">@color/round_and_bgcolor</item>
-        <item name="postSplashScreenTheme">@style/OneUITheme</item>
-        <item name="android:windowDisablePreview">true</item>
-        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
-        <item name="android:statusBarColor">@color/round_and_bgcolor</item>
-        <item name="android:navigationBarColor">@color/round_and_bgcolor</item>
-        <item name="android:windowLightStatusBar">true</item>
-        <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:enforceNavigationBarContrast">false</item>
     </style>
     <!-- Separator text appearance -->
     <style name="OneUI_Separator">

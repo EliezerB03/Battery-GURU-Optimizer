@@ -100,7 +100,7 @@
         <!-- Floating Bottom Search Bar -->
         <com.google.android.material.oneui.floatingactioncontainer.FloatingBottomLayout
             android:id="@+id/search_floating_bottom_layout"
-            android:layout_width="300dp"
+            android:layout_width="250dp"
             android:layout_height="wrap_content"
             android:layout_gravity="center|bottom"
             android:clipChildren="false"

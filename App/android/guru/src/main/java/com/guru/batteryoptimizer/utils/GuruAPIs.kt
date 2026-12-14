@@ -19,9 +19,10 @@ import org.json.JSONObject
 
 class GuruAPIs(private val context: Context) {
     // ======= Objet Variables =======
-    companion object {init {Shell.setDefaultBuilder(Shell.Builder.create().setFlags(Shell.FLAG_MOUNT_MASTER).setTimeout(10))}}
+    companion object { init { Shell.setDefaultBuilder(Shell.Builder.create().setFlags(Shell.FLAG_MOUNT_MASTER).setTimeout(10)) } }
     private var currentActivity: WeakReference<Activity>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val apkFile by lazy(LazyThreadSafetyMode.NONE) { File(context.cacheDir, "update.apk") }
     private fun runOnUiThread(block: () -> Unit) = mainHandler.post(block)
     @Volatile var cancelRunningOperations: Boolean = false
 
@@ -86,18 +87,22 @@ class GuruAPIs(private val context: Context) {
         try {
             val totalBytes = conn.contentLengthLong
             var downloaded = 0L
+            var lastPercent = -1
             conn.inputStream.use { input ->
                 FileOutputStream(outFile).use { output ->
-                    val buffer = ByteArray(8192)
+                    val buffer = ByteArray(32768)
                     var bytes: Int
                     while (input.read(buffer).also { bytes = it } != -1) {
-                        if (isCancelled()) {
-                            conn.disconnect()
-                            throw CancellationException("Download cancelled")
-                        }
+                        if (isCancelled()) throw CancellationException("Download cancelled")
                         output.write(buffer, 0, bytes)
                         downloaded += bytes
-                        if (totalBytes > 0) onProgress?.invoke(((downloaded * 100) / totalBytes).toInt())
+                        if (totalBytes > 0) {
+                            val percent = ((downloaded * 100) / totalBytes).toInt()
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                onProgress?.invoke(percent)
+                            }
+                        }
                     }
                 }
             }
@@ -112,9 +117,12 @@ class GuruAPIs(private val context: Context) {
                 downloadFile(urlStr, outFile, onProgress, isCancelled)
                 return
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (System.currentTimeMillis() < retryDeadline) Thread.sleep(500L)}
+            catch (e: Exception) {
+                lastException = e
+                if (System.currentTimeMillis() < retryDeadline) Thread.sleep(500L)
+            }
         } while (System.currentTimeMillis() < retryDeadline)
-        throw lastException!!
+        throw lastException
     }
 
     // ============ APIs (ROOT) ============
@@ -128,7 +136,7 @@ class GuruAPIs(private val context: Context) {
                     .setTimeout(5)
                     .build("su")
                     .use { it.isRoot }
-            }.getOrElse { false }.also { if (!it) closeShell() }
+            }.getOrDefault(false).also { if (!it) closeShell() }
         } else {
             closeShell()
             Shell.getShell().isRoot
@@ -139,7 +147,7 @@ class GuruAPIs(private val context: Context) {
     fun getDeviceInfo(): String = runCatching {
         val model = Shell.cmd("getprop ro.boot.em.model").exec().out.firstOrNull()?.trim().orEmpty()
         JSONObject().put("success", true).put("model", model).toString()
-    }.getOrElse { e -> errorJson(e) }
+    }.getOrElse { errorJson(it) }
     // downloadUpdate
     fun downloadUpdate(
         url: String,
@@ -152,7 +160,6 @@ class GuruAPIs(private val context: Context) {
         isDownloading = true
         downloadProgress = 0
         reattachDownloadCallbacks(onProgress, onComplete, onCancel, onError)
-        val apkFile = File(context.cacheDir, "update.apk")
         Thread {
             runCatching {
                 downloadFileWithRetry(url, apkFile, onProgress = { percent ->
@@ -161,14 +168,14 @@ class GuruAPIs(private val context: Context) {
                 }, isCancelled = { downloadCancelFlag.get() || cancelRunningOperations })
                 isDownloading = false
                 if (cancelRunningOperations) {
-                    runCatching { apkFile.delete() }
+                    apkFile.delete()
                     return@runCatching
                 }
                 if (onCompleteCallback != null) runOnUiThread { onCompleteCallback?.invoke() }
                 else downloadCompletedWhileDetached = true
             }.onFailure { e ->
                 isDownloading = false
-                runCatching { apkFile.delete() }
+                apkFile.delete()
                 if (!cancelRunningOperations) runOnUiThread { if (e is CancellationException) onCancelCallback?.invoke() else onErrorCallback?.invoke() }
             }
         }.start()
@@ -181,11 +188,10 @@ class GuruAPIs(private val context: Context) {
                 Thread.sleep(100)
                 if (cancelRunningOperations) return@Thread
                 Thread.sleep(1500)
-                val apkFile = File(context.cacheDir, "update.apk")
                 if (cancelRunningOperations) return@Thread
                 if (!apkFile.exists()) throw Exception("APK not found in cache")
                 Shell.cmd("pm install -r ${apkFile.absolutePath}").exec()
-                runCatching { apkFile.delete() }
+                apkFile.delete()
                 runOnUiThread {
                     android.os.Process.killProcess(android.os.Process.myPid())
                     System.exit(0)
@@ -199,20 +205,16 @@ class GuruAPIs(private val context: Context) {
         isResetting = true
         Thread {
             if (cancelRunningOperations) { isResetting = false; return@Thread }
-            runCatching {
-                if (cancelRunningOperations) { isResetting = false; return@Thread }
+            try {
                 val base = "/data/data/com.guru.batteryoptimizer"
-                val destPath = "$base/guru.sh"
-                val escaped = GuruFunctions.Scripts.GURU_SCRIPT.replace("'", "'\\''")
+                val dest = "$base/guru.sh"
+                val escaped = GuruFunctions(this@GuruAPIs, context).buildScript(defaults = true).replace("'", "'\\''")
                 Thread.sleep(1600)
                 if (cancelRunningOperations) { isResetting = false; return@Thread }
-                exec("printf '%s' '$escaped' > $destPath")
-                exec("chmod 755 $destPath")
-                exec("sh $destPath")
-                exec("find $base -mindepth 1 -maxdepth 1 -exec rm -rf {} +")
+                exec("printf '%s' '$escaped' > $dest; chmod 755 $dest; sh $dest; find $base -mindepth 1 -maxdepth 1 -exec rm -rf {} +")
                 Thread.sleep(100)
                 runOnUiThread { closeApp() }
-            }
+            } catch (_: Exception) {}
         }.start()
     }
     // optimizeAllApps
@@ -222,24 +224,21 @@ class GuruAPIs(private val context: Context) {
         optimizeCancelFlag.set(false)
         Thread {
             if (optimizeCancelled()) { isAppOptimizing = false; return@Thread }
-            runCatching {
-                if (optimizeCancelled()) { isAppOptimizing = false; return@Thread }
+            try {
                 Thread.sleep(500)
                 if (optimizeCancelled()) { finishOptimizeCancelled(); return@Thread }
                 val packages = exec("pm list packages | cut -d: -f2").lines().map { it.trim() }.filter { it.isNotEmpty() }
-                val total = packages.size
                 var done = 0
                 for (pkg in packages) {
                     if (optimizeCancelled()) { finishOptimizeCancelled(); return@Thread }
                     exec("cmd package compile -m speed-profile \"$pkg\" > /dev/null 2>&1")
-                    done++
-                    val percent = if (total > 0) (done * 100) / total else 0
+                    val percent = ++done * 100 / packages.size
                     runOnUiThread { onOptimizeProgress?.invoke(percent) }
                 }
                 Thread.sleep(100)
                 isAppOptimizing = false
                 runOnUiThread { onOptimizeComplete?.invoke() }
-            }
+            } catch (_: Exception) {}
         }.start()
     }
     // execSafe (exec function)
@@ -249,27 +248,23 @@ class GuruAPIs(private val context: Context) {
     suspend fun execSafe(key: String, command: String): String {
         val deferred = execMutex.withLock {
             pendingJobs[key]?.cancel()
-            val d = execScope.async { runCatching { exec(command) }.getOrElse { "" } }
-            pendingJobs[key] = d; d
+            execScope.async { exec(command) }.also { pendingJobs[key] = it }
         }
         return try { deferred.await() }
         catch (_: CancellationException) { "" }
-        finally { execMutex.withLock { if (pendingJobs[key] === deferred) pendingJobs.remove(key) }}
+        finally { execMutex.withLock { if (pendingJobs[key] === deferred) pendingJobs.remove(key) } }
     }
     // exec (core function)
     fun exec(command: String): String = runCatching {
-        val result = Shell.cmd(command).exec()
-        if (result.isSuccess) result.out.joinToString("\n") else ""
-    }.getOrElse { "" }
+        Shell.cmd(command).exec().let { if (it.isSuccess) it.out.joinToString("\n") else "" }
+    }.getOrDefault("")
 
     // ============ APIs (NON ROOT) ============
     // closeApp
     fun closeApp() {
-        runCatching {
-            execScope.cancel()
-            closeShell()
-        }
-        mainHandler.post {
+        execScope.cancel()
+        closeShell()
+        runOnUiThread {
             currentActivity?.get()?.finish()
             mainHandler.postDelayed({ android.os.Process.killProcess(android.os.Process.myPid()) }, 250)
         }
@@ -277,14 +272,14 @@ class GuruAPIs(private val context: Context) {
     fun attachActivity(activity: Activity) { currentActivity = WeakReference(activity) }
     // restartApp
     fun restartApp() {
-        mainHandler.post {
-            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return@post
+        runOnUiThread {
+            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return@runOnUiThread
             context.startActivity(Intent.makeRestartActivityTask(intent.component))
             Runtime.getRuntime().exit(0)
         }
     }
     // closeShell
-    fun closeShell() { runCatching { Shell.getCachedShell()?.takeIf { it.isAlive }?.close() } }
+    fun closeShell() { try { Shell.getCachedShell()?.takeIf { it.isAlive }?.close() } catch (_: Exception) {} }
     // getAppInfo
     fun getAppInfo(): String = runCatching {
         val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -295,5 +290,5 @@ class GuruAPIs(private val context: Context) {
             .put("packageName", context.packageName)
             .put("updateUrl", "https://raw.githubusercontent.com/EliezerB03/Battery-GURU-Optimizer/master/App/updater.json")
             .toString()
-    }.getOrElse { e -> errorJson(e) }
+    }.getOrElse { errorJson(it) }
 }

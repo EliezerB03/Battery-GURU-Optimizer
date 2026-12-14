@@ -61,13 +61,15 @@ class AppState(application: Application) : AndroidViewModel(application) {
     // ======= Fragment States =======
     enum class FragmentDialog {
         NONE,
-        DEVICE_INFO,
-        GENERAL_INFO, GENERAL_BATT_PROTECT_WARNING, OPTIMIZE_APPS, OPTIMIZING_APPS, OPTIMIZING_CANCELED, APPS_OPTIMIZED,
+        DEVICE_INFO, DEVICE_OVERLAY_TEMPS,
+        GENERAL_INFO, GENERAL_BATTAPPSMODE_WARNING, OPTIMIZE_APPS, OPTIMIZING_APPS, OPTIMIZING_CANCELED, APPS_OPTIMIZED, GENERAL_BATT_PROTECT_WARNING,
         ADVANCED_INFO,
         ABOUT_INFO, CHANGELOG, LABS_WARNING, RESET, RESETTING, IMPORT_WARNING, IMPORT_ERROR, IMPORT_SUCESS, EXPORT_SUCESS
     }
     var fragmentDialog = FragmentDialog.NONE
     var fragmentDialogScrollY = 0
+    var pendingBattAppsMode = -1
+    var pendingOverlayTemps: BooleanArray? = null
     var optimizeCancelBtnEnabled = false
     var optimizeCompletedSuccessfully: Boolean? = null
     var optimizeProgress = 0

@@ -286,6 +286,140 @@
                     android:clickable="false"
                     android:focusable="false"/>
             </androidx.appcompat.widget.SeslLinearLayoutCompat>
+
+            <!-- ====== Overlay ====== -->
+            <com.guru.batteryoptimizer.widgets.SectionSeparator
+                android:id="@+id/sep_overlay"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/device_sep_overlay"
+                android:drawablePadding="8dp"
+                android:drawableStart="@drawable/ic_overlay"/>
+            <androidx.appcompat.widget.SeslLinearLayoutCompat
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?android:colorBackground"
+                android:orientation="vertical">
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content">
+                    <com.guru.batteryoptimizer.widgets.CardItemView
+                        android:id="@+id/overlay_mode_opt"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        app:showTopDivider="false"
+                        app:showBottomDivider="false"
+                        app:title="@string/device_option_showoverlay"/>
+                    <androidx.appcompat.widget.AppCompatSpinner
+                        android:id="@+id/overlay_mode_spinner"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:visibility="invisible"/>
+                </FrameLayout>
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?android:attr/listDivider"/>
+                <com.guru.batteryoptimizer.widgets.SwitchItemView
+                    android:id="@+id/overlay_cpu_opt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:showTopDivider="false"
+                    app:showBottomDivider="false"
+                    app:title="@string/device_option_overlay_cpu"/>
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?android:attr/listDivider"/>
+                <com.guru.batteryoptimizer.widgets.SwitchItemView
+                    android:id="@+id/overlay_gpu_opt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:showTopDivider="false"
+                    app:showBottomDivider="false"
+                    app:title="@string/device_option_overlay_gpu"/>
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?android:attr/listDivider"/>
+                <com.guru.batteryoptimizer.widgets.SwitchItemView
+                    android:id="@+id/overlay_ram_opt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:showTopDivider="false"
+                    app:showBottomDivider="false"
+                    app:title="@string/device_option_overlay_ram"/>
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?android:attr/listDivider"/>
+                <com.guru.batteryoptimizer.widgets.CardItemView
+                    android:id="@+id/overlay_temps_opt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:showTopDivider="false"
+                    app:showBottomDivider="false"
+                    app:title="@string/device_option_overlay_temps"/>
+                <View android:layout_width="match_parent" android:layout_height="1dp" android:background="?android:attr/listDivider"/>
+                <LinearLayout
+                    android:id="@+id/container_overlay_transparency"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingStart="17dp"
+                        android:paddingEnd="17dp"
+                        android:paddingTop="15dp"
+                        android:paddingBottom="25dp">
+                        <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/overlay_transparency_title"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/device_option_overlay_transparency"
+                            android:textColor="?android:attr/textColorPrimary"
+                            android:textSize="14sp"/>
+                        <androidx.appcompat.widget.AppCompatTextView
+                            android:id="@+id/overlay_transparency_value"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:textColor="?attr/colorPrimary"
+                            android:textStyle="bold"
+                            android:textSize="14sp"/>
+                    </LinearLayout>
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingStart="25dp"
+                        android:paddingEnd="25dp"
+                        android:paddingBottom="25dp"
+                        android:gravity="center_vertical">
+                        <ImageButton
+                            android:id="@+id/overlay_transparency_down"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:background="@drawable/seekbar_btn_bg"
+                            android:src="@drawable/ic_seekbar_minus"
+                            android:scaleType="center"
+                            android:contentDescription="Decrease"/>
+                        <com.guru.batteryoptimizer.widgets.SeekBarPlus
+                            android:id="@+id/overlay_transparency_seek"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"/>
+                        <ImageButton
+                            android:id="@+id/overlay_transparency_up"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:background="@drawable/seekbar_btn_bg"
+                            android:src="@drawable/ic_seekbar_plus"
+                            android:scaleType="center"
+                            android:contentDescription="Increase"/>
+                    </LinearLayout>
+                    <androidx.appcompat.widget.AppCompatCheckBox
+                        android:id="@+id/overlay_autodim_check"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="17dp"
+                        android:layout_marginEnd="17dp"
+                        android:layout_marginBottom="25dp"
+                        android:text="@string/device_option_overlay_autodim"
+                        android:textColor="?android:attr/textColorPrimary"
+                        android:textSize="14sp"/>
+                </LinearLayout>
+            </androidx.appcompat.widget.SeslLinearLayoutCompat>
             <!-- ====== SpaceBottom Reserved ====== -->
             <View
                 android:id="@+id/fragment_tail_space"
