@@ -539,9 +539,8 @@ class UpdaterHelper(private val activity: AppCompatActivity, private val guru: G
     private fun showWhatsNewDialog(restoreScrollY: Int = 0, onDismiss: (() -> Unit)? = null, isRestore: Boolean = false) = showNotice(
         AppState.UpdaterPhase.WHATSNEW, R.string.updater_whatsnewtitle,
         context.getString(R.string.updater_whatsnewhighlighted) + "\n" + """
-                ⦁ Added customizable overlay window feature
-                ⦁ Improved various checker for ROOT/Unsupported options or features
-                ⦁ Various optimizations and bug fixes
+                ⦁ Added Android 17 / One UI 9 Support
+                ⦁ Updated and fix some strings on all languages supported
                 ⦁ And more to discover!
             """.trimIndent() + "\n\n" + context.getString(R.string.updater_whatsnewfooter), R.drawable.ic_dialog_changelog, restoreScrollY, isRestore, onClose = onDismiss
     )

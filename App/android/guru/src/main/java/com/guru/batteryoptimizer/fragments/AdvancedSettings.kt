@@ -184,7 +184,7 @@ class AdvancedSettings : Fragment(R.layout.advanced_settings_lay), SearchableFra
         val info = builder
             .setCustomTitle(titleView)
             .setView(messageView)
-            .setPositiveButton(getString(R.string.dialog_btn_ok)) { d, _ ->
+            .setPositiveButton(getString(R.string.dialog_btn_close)) { d, _ ->
                 clearDialogState()
                 d.dismiss()
             }

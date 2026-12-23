@@ -5,7 +5,7 @@
         <item name="windowSplashScreenAnimatedIcon">@drawable/splash</item>
         <item name="windowSplashScreenBackground">@color/round_and_bgcolor</item>
         <item name="postSplashScreenTheme">@style/OneUITheme</item>
-        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="33">icon_preferred</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:statusBarColor">@color/round_and_bgcolor</item>
         <item name="android:navigationBarColor">@color/round_and_bgcolor</item>
@@ -40,7 +40,7 @@
     <style name="OneUI.AlertDialog" parent="@style/Theme.AppCompat.Dialog.Alert">
         <item name="android:backgroundDimEnabled">true</item>
     </style>
-        <!-- Separator text appearance -->
+    <!-- Separator text appearance -->
     <style name="OneUI_Separator">
         <item name="android:textSize">@dimen/sesl_list_subheader_text_size</item>
         <item name="android:textStyle">bold</item>

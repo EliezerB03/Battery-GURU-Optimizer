@@ -3,6 +3,7 @@ package com.guru.batteryoptimizer.utils
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.system.Os
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -19,7 +20,7 @@ private const val OWN_PKGS = "com.guru.batteryoptimizer|com.guru.batteryoptimize
 private const val CRITICAL_PKGS = "android|com.android.systemui|com.android.phone|com.android.server.telecom|com.android.providers.telephony|com.android.providers.contacts"
 private val battAppsLock = Mutex()
 
-class GuruFunctions(private val guru: GuruAPIs, context: Context) {
+class GuruFunctions(private val guru: GuruAPIs, private val context: Context) {
     private val prefs: SharedPreferences = context.getSharedPreferences("guru_settings", Context.MODE_PRIVATE)
     private val scriptPath = "/data/data/com.guru.batteryoptimizer/guru.sh"
 
@@ -31,11 +32,22 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
     private fun saveAll(block: SharedPreferences.Editor.() -> Unit) = prefs.edit().apply(block).apply()
 
     // ======= Script Helpers =======
-    private fun sedValue(path: String, value: String) = "sed -i \"s|echo '[^']*' > ${path}|echo '${value}' > ${path}|g\" $scriptPath"
+    private val ECHO_RE = Regex("""(?m)^echo '?([^'\n>]*?)'? > (\S+)$""")
+    private val SET_RE = Regex("""(?m)^settings put global (\S+) (\S+)$""")
+    private val PM_RE = Regex("""(?m)^pm (enable|disable) (\S+)$""")
+    private val DOZE_RE = Regex("""(?m)^dumpsys deviceidle (force-idle|unforce)$""")
+    private val LIMIT_RE = Regex("""(?m)^service call activity \S+ i32 (-?\d+)$""")
+    private fun lazyWrites(text: String): String {
+        var out = SET_RE.replace(ECHO_RE.replace(text, "w '$1' $2"), "s $1 $2")
+        out = PM_RE.replace(out) { "[ \"\$GMS\" = ${it.groupValues[1]} ] || ${it.value}" }
+        out = DOZE_RE.replace(out) { "[ \"\$(dumpsys deviceidle get force)\" = ${it.groupValues[1] == "force-idle"} ] || ${it.value}" }
+        return LIMIT_RE.replace(out) { "dumpsys activity settings | grep -qw 'mOverrideMaxCachedProcesses=${it.groupValues[1]}' || ${it.value}" }
+    }
+    private fun sedValue(path: String, value: String) = "sed -i \"s|^w '[^']*' ${path}\$|w '${value}' ${path}|\" $scriptPath"
     private fun awkBlock(marker: String, block: String): String {
         val tmpBlock  = "${scriptPath}.${marker}.tmp"
         val tmpScript = "${scriptPath}.tmp"
-        val escapedBlock = block.replace(Regex("""\$(?!\()"""), "\\$")
+        val escapedBlock = lazyWrites(block).replace(Regex("""\$(?!\()"""), "\\$")
         return buildString {
             append("cat > $tmpBlock << 'AWKEOF'\n")
             append("$escapedBlock\n")
@@ -101,11 +113,14 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
 
     // ======= About GURU (Labs) =======
     private val OPT_LIMIT_BG = run {
-        fun sdk(major: Int, minor: Int = 0) = major * 100000 + minor
-        val sdk_now  = if (Build.VERSION.SDK_INT >= 36) Build.VERSION.SDK_INT_FULL else sdk(Build.VERSION.SDK_INT)
-        val code = mapOf(
-            sdk(33) to 44, sdk(34) to 51, sdk(35) to 51, sdk(36) to 52
-        )[sdk_now]
+        fun sdk(major: Int, minor: Int = 0) = major * 100_000 + minor
+        val code = when (if (Build.VERSION.SDK_INT >= 36) Build.VERSION.SDK_INT_FULL else sdk(Build.VERSION.SDK_INT)) {
+            sdk(33) -> 44
+            sdk(34), sdk(35) -> 51
+            sdk(36) -> 52
+            sdk(37) -> 58
+            else -> null
+        }
         opt("limitprocess_opt", "limitprocess_on", "LIMIT BACKGROUND APP PROCESS (LABS)", false,
             on = "service call activity $code i32 4", off = "service call activity $code i32 -1",
             check = if (code != null) "" else "false")
@@ -127,6 +142,9 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
     fun isSupported(key: String): Boolean = getBool("sup_$key", true)
     fun hasAdvancedOptions(): Boolean = isSupported("frq_on") || isSupported("volt_on")
     suspend fun detectSupport() {
+        val kernel = Os.uname()
+        val stamp = "${Build.FINGERPRINT}|${kernel.release}|${kernel.version}|${context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime}"
+        if (prefs.getString("sup_stamp", null) == stamp) return initBattAppsMode()
         val opts = listOf(OPT_BATT_APPS_MODE) + GENERAL_OPTS + LABS_OPTS
         val optP = opts.associateWith { optPaths(it) }
         val paths = (optP.values.flatten() + listOf(BATT_PATH, FREQ_LIT, FREQ_BIG) + voltNames.map { voltPath(it) }).distinct()
@@ -140,6 +158,7 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
         val out = guru.execSafe("detect_support", cmd).lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         if (out.isEmpty()) return
         saveAll {
+            putString("sup_stamp", stamp)
             opts.forEach { o ->
                 putBoolean("sup_${o.key}", optP.getValue(o).all { "p:$it" in out }
                     && (o.check.isEmpty() || "c:${o.key}" in out)
@@ -156,7 +175,8 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
     // ======= Apply Functions (General Settings) =======
     private fun appsCmd(scope: String, mode: String, skipCritical: Boolean): String {
         val excluded = if (skipCritical) "$OWN_PKGS|$CRITICAL_PKGS" else OWN_PKGS
-        return "pm list packages $scope | sed 's/^package://' | grep -vxE '$excluded' | xargs -n4 -P$APPS_PARALLEL sh -c 'for p; do cmd appops set \"\$p\" $APPOPS_OP $mode; done' sh"
+        val done = if (mode == "ignore") " | grep -vxF \"\$(cmd appops query-op $APPOPS_OP ignore)\"" else ""
+        return "pm list packages $scope | sed 's/^package://' | grep -vxE '$excluded'$done | xargs -n4 -P$APPS_PARALLEL sh -c 'for p; do cmd appops set \"\$p\" $APPOPS_OP $mode; done' sh"
     }
     fun getBattAppsMode(): Int = getInt("battappsmode_opt", 0).coerceIn(0, 2)
     private fun battAppsBlock(mode: Int): String = "# battappsmode_set=$mode" + when (mode) {
@@ -294,11 +314,15 @@ class GuruFunctions(private val guru: GuruAPIs, context: Context) {
             appendLine()
             appendLine("#!/system/bin/sh")
             appendLine()
+            appendLine("w() { c=; read -r c 2>/dev/null < \"\$2\"; [ \"\$c\" = \"\$1\" ] || echo \"\$1\" > \"\$2\"; }")
+            appendLine()
+            appendLine("s() { [ \"\$(settings get global \$1)\" = \"\$2\" ] || settings put global \$1 \$2; }")
+            appendLine()
             appendLine("# ============== ALL OPTIMIZATIONS  ============== #")
             appendLine()
             sections.forEach { (title, body) ->
                 appendLine("#---------------< $title >---------------#")
-                appendLine(body)
+                appendLine(lazyWrites(body))
                 appendLine()
             }
             appendLine("# ======================================")

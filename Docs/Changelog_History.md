@@ -1,6 +1,14 @@
 # 📝 Changelog History
 
-### 4.2
+### 4.2.1 (42010)
+
+* Added Android 17 / One UI 9 Support
+* Updated and fix some strings on all languages supported
+* Improved loading checker fiability
+* Fix battery health calculation
+* Minor bug fixes
+
+### 4.2 (42000)
 
 * Added customizable overlay window feature
 * Added Android 12 / One UI 4 support
@@ -8,7 +16,7 @@
 * Improved various checker for ROOT/Unsupported options or features
 * Various optimizations and bug fixes
 
-### 4.1
+### 4.1 (41000)
 
 * UI theme updated to One UI 9 design
 * Added Bulgarian language
@@ -23,11 +31,11 @@
 * Various code optimizations
 * Improved logic and various bug fixes
 
-### v4.0.1
+### v4.0.1 (40100)
 
 * Updated libraries for stability
 
-### v4.0
+### v4.0 (40000)
 
 * App rebuilt from scratch (fully native)
 * Added color palette support
@@ -54,22 +62,22 @@
 * App update improvements
 * Other many improvements
 
-### v3.7.1
+### v3.7.1 (37100)
 
 * Minor code changes
 * Minor bug fix
 
-### v3.7
+### v3.7 (370)
 
 * CPU frequency tweaked
 * Updated some dialog window
 * Minor bug fixes
 
-### v3.6.1
+### v3.6.1 (361)
 
 * Minor bug fix
 
-### v3.6
+### v3.6 (360)
 
 * Added some checks to avoid conflicts between Module and App
 * Fixed an issue preventing scrolling sometimes
@@ -77,7 +85,7 @@
 * Code optimizations
 * Other minor bugs fixed
 
-### v3.5
+### v3.5 (350)
 
 * Light/Dark theme updated
 * Splash Screen was added for page loading

@@ -657,7 +657,7 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
         val info = builder
             .setCustomTitle(titleView)
             .setView(messageView)
-            .setPositiveButton(getString(R.string.dialog_btn_ok)) { d, _ ->
+            .setPositiveButton(getString(R.string.dialog_btn_close)) { d, _ ->
                 clearDialogState()
                 d.dismiss()
             }
@@ -671,7 +671,6 @@ class DeviceStatus : Fragment(R.layout.device_status_lay), SearchableFragment {
         if (restoreScrollY > 0) scrollView?.post { scrollView.scrollTo(0, restoreScrollY) }
         dialogScrollView = scrollView
     }
-
     // ======= Overlay Temps Dialog =======
     private fun updateTempsSummary() {
         val names = overlayTempKeys.mapIndexedNotNull { i, k -> if (prefs.getBoolean(k, true)) getString(overlayTempLabels[i]) else null }

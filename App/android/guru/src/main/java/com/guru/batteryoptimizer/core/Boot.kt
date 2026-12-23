@@ -1,9 +1,12 @@
 package com.guru.batteryoptimizer.core
+import com.guru.batteryoptimizer.utils.Checks
 
 import android.app.Service
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.IBinder
 import android.os.PowerManager
 import com.topjohnwu.superuser.Shell
@@ -23,7 +26,6 @@ class BootService : Service() {
         const val SCRIPT = "/data/data/com.guru.batteryoptimizer/guru.sh"
         const val MODULE_SCRIPT = "/data/adb/modules/battery-guru-optimizer-9810/boot-completed.sh"
         const val BETA_NAME = "com.guru.batteryoptimizer.beta"
-        const val BETA_PKG = "package:$BETA_NAME"
         const val VOLT_MARKER = "voltset_on"
         val PATH_RE   = Regex("""/(?:sys|proc)/[^\s'";|)]+""")
         val HEADER_RE = Regex("""^#-+< (.+) >-+#$""")
@@ -54,8 +56,8 @@ class BootService : Service() {
                 Shell.setDefaultBuilder(Shell.Builder.create().setFlags(Shell.FLAG_MOUNT_MASTER).setTimeout(10))
                 shell = Shell.getShell()
                 if (shell.isRoot) {
-                    val betaInstalled = Shell.cmd("rm -f $MODULE_SCRIPT", "pm list packages $BETA_NAME").exec().out.any { it.trim() == BETA_PKG }
-                    if (File(SCRIPT).exists()) { if (betaInstalled) Shell.cmd("rm -f $SCRIPT").exec() else runScript() }
+                    Shell.cmd("rm -f $MODULE_SCRIPT").exec()
+                    if (File(SCRIPT).exists()) { if (isBlocked()) Shell.cmd("rm -f $SCRIPT").exec() else runScript() }
                 }
             } catch (_: Exception) {
             } finally {
@@ -66,10 +68,15 @@ class BootService : Service() {
         }.start()
         return START_NOT_STICKY
     }
+    private fun isBlocked() = Checks.isAndroidUnsupported() || runCatching { packageManager.getPackageInfo(BETA_NAME, 0) }.isSuccess
+    private fun gmsState() = runCatching {
+        val service = ComponentName("com.google.android.gms", "com.google.android.gms.chimera.GmsIntentOperationService")
+        if (packageManager.getComponentEnabledSetting(service) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) "disable" else "enable"
+    }.getOrDefault("")
     private fun runScript() {
         val tmp = File(cacheDir, "guru.sh.tmp")
         val fixed = runCatching { sanitizedScript() }.getOrNull()?.also { tmp.writeText(it) }
-        Shell.cmd(*listOfNotNull(fixed?.let { "cat '${tmp.absolutePath}' > $SCRIPT" }, "chmod 755 $SCRIPT", SCRIPT).toTypedArray()).exec()
+        Shell.cmd(*listOfNotNull(fixed?.let { "cat '${tmp.absolutePath}' > $SCRIPT" }, "chmod 755 $SCRIPT", "GMS=${gmsState()} $SCRIPT").toTypedArray()).exec()
         tmp.delete()
     }
     private fun sanitizedScript(): String? {

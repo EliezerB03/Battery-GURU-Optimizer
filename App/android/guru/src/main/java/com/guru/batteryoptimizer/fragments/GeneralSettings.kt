@@ -273,15 +273,13 @@ class GeneralSettings : Fragment(R.layout.general_settings_lay), SearchableFragm
     // ======= Info Dialog =======
     private fun showInfoDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showNotice(
         AppState.FragmentDialog.GENERAL_INFO, R.string.general_infotitle, R.string.general_infomsg,
-        R.string.dialog_btn_ok, R.drawable.ic_dialog_info, restoreScrollY, isRestore
+        R.string.dialog_btn_close, R.drawable.ic_dialog_info, restoreScrollY, isRestore
     )
-
     // ======= Battery Protect Warning Dialog =======
     private fun showBattProtectWarningDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showNotice(
         AppState.FragmentDialog.GENERAL_BATT_PROTECT_WARNING, R.string.general_battprotectwarningtitle, R.string.general_battprotectwarningmsg,
         R.string.dialog_btn_ok, R.drawable.ic_dialog_warning, restoreScrollY, isRestore, iconPaddingDp = 10f, blockUi = true
     )
-
     // ======= Optimize All Apps Notice =======
     private fun showOptimizeAppsDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) {
         if (main.checks.lostRootDetected) return
@@ -314,7 +312,6 @@ class GeneralSettings : Fragment(R.layout.general_settings_lay), SearchableFragm
         d.clearStateOnDismiss(AppState.FragmentDialog.OPTIMIZE_APPS)
         presentDialog(d, p.scrollView, restoreScrollY, isRestore)
     }
-
     // ======= Optimizing Apps Dialog =======
     private fun showOptimizingAppsDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) {
         if (main.checks.lostRootDetected || dialog?.isShowing == true) return
@@ -409,7 +406,6 @@ class GeneralSettings : Fragment(R.layout.general_settings_lay), SearchableFragm
             }
         }
     }
-
     // ======= Optimizing Canceled Dialog =======
     private fun clearCompleteCallback() { guru.onOptimizeComplete = null }
     private fun showOptimizingCanceledDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showNotice(

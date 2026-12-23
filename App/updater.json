@@ -1,6 +1,6 @@
 {
-  "versionName": "4.2",
-  "versionCode": 42000,
+  "versionName": "4.2.1",
+  "versionCode": 42010,
   "downloadUrl": "https://github.com/EliezerB03/Battery-GURU-Optimizer/releases/latest/download/Battery-GURU-Optimizer.apk",
-  "changelog": "⦁ Added customizable overlay window feature\n⦁ Added Android 12 / One UI 4 support\n⦁ Refactored and improved 'Battery optimizations mode on apps' option\n⦁ Improved various checker for ROOT/Unsupported options or features\n⦁ Various optimizations and bug fixes"
+  "changelog": "⦁ Added Android 17 / One UI 9 Support\n⦁ Updated and fix some strings on all languages supported\n⦁ Improved loading checker fiability\n⦁ Fix battery health calculation\n⦁ Minor bug fixes"
 }

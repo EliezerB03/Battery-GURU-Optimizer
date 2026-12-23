@@ -27,12 +27,10 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import androidx.appcompat.app.AppCompatActivity
 import androidx.coordinatorlayout.widget.CoordinatorLayout
-import androidx.core.animation.doOnCancel
 import androidx.core.animation.doOnEnd
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.children
-import androidx.core.view.doOnPreDraw
 import androidx.core.view.updatePadding
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -52,7 +50,6 @@ class MainActivity : AppCompatActivity() {
     private var fadeScrollView: NestedScrollView? = null
     private var pinnedResults: View? = null
     private var pinnedStartBottom = 0
-    private var keepSplashScreen = true
     private var toolbarListenerEnabled = true
     private var ignoreGesture = false
     private var fadePreTop = 0f
@@ -96,17 +93,15 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         appState = ViewModelProvider(this)[AppState::class.java]
         if (savedInstanceState != null) {
-            val hadLoading = appState.loadingStarted
             val inDeadZone = appState.loadingStarted && !appState.checksPassed && appState.dialogPhase == AppState.DialogPhase.NONE
             if (inDeadZone) appState.loadingStarted = false
             if (!appState.loadingStarted) appState.splashAnimationStarted = false
-            if (hadLoading) appState.splashExited = true
+            if (lastNonConfigurationInstance != null) appState.splashExited = true
         }
         val isRecreation = savedInstanceState != null && appState.loadingStarted
         appState.themeOverlayFade?.cancel()
         appState.themeOverlayFade = null
         appState.themeOverlayAnimating = false
-        if (isRecreation && (appState.checksPassed || appState.currentCheckStep == AppState.CheckStep.DONE)) installSplashScreen().setKeepOnScreenCondition { false }
         setContentView(R.layout.activity_main)
         floatingBottom = findViewById(R.id.sesl_floating_bottom_layout)
         fadeTop    = findViewById(R.id.fade_top)
@@ -197,25 +192,11 @@ class MainActivity : AppCompatActivity() {
         transaction.commitAllowingStateLoss()
         window.decorView.post { attachScrollable(activeFragment) }
         if (!isRecreation) bottomTab.post { selectTab(appState.selectedTab) }
-        keepSplashScreen = false
     }
     override fun onResume() {
         super.onResume()
         if (appState.checksPassed) recheck()
-        if (appState.loadingStarted) return
-        if (appState.splashExited) {
-            startLoading()
-            return
-        }
-        window.decorView.doOnPreDraw {
-            it.postDelayed({
-                if (!appState.loadingStarted && !appState.splashAnimationStarted) {
-                    appState.splashAnimationStarted = true
-                    appState.splashExited = true
-                    startLoading()
-                }
-            }, 700)
-        }
+        startLoading()
     }
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -251,28 +232,23 @@ class MainActivity : AppCompatActivity() {
 
     // ======= Splash / Loading =======
     private fun setupSplash() {
-        val splashScreen = installSplashScreen()
-        splashScreen.setKeepOnScreenCondition { keepSplashScreen }
-        splashScreen.setOnExitAnimationListener { splashView ->
+        installSplashScreen().setOnExitAnimationListener { splashView ->
             appState.splashAnimationStarted = true
-            val anim = ObjectAnimator.ofFloat(splashView.view, View.ALPHA, 1f, 0f)
-            anim.duration = 200
-            anim.startDelay = 100
-            val onEndOrCancel = {
-                try { splashView.remove() } catch (_: Exception) {}
-                if (!isDestroyed && !isFinishing) {
-                    window.decorView.post {
-                        window.decorView.post {
-                            appState.splashExited = true
-                            startLoading()
-                        }
-                    }
+            ObjectAnimator.ofFloat(splashView.view, View.ALPHA, 1f, 0f).apply {
+                duration = 200
+                startDelay = 100
+                doOnEnd {
+                    try { splashView.remove() } catch (_: Exception) {}
+                    window.decorView.post { window.decorView.post { finishSplash() } }
                 }
+                start()
             }
-            anim.doOnEnd { onEndOrCancel() }
-            anim.doOnCancel { onEndOrCancel() }
-            anim.start()
         }
+    }
+    private fun finishSplash() {
+        if (isDestroyed || isFinishing) return
+        appState.splashExited = true
+        startLoading()
     }
     private fun startLoading() {
         if (appState.loadingStarted || !appState.splashExited) return

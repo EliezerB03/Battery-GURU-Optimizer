@@ -320,38 +320,34 @@ class AboutGuru : Fragment(R.layout.about_guru_lay), SearchableFragment {
     // ======= Info Dialog =======
     private fun showInfoDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showNotice(
         AppState.FragmentDialog.ABOUT_INFO, R.string.about_infotitle, R.string.about_infomsg,
-        R.string.dialog_btn_ok, R.drawable.ic_dialog_info, restoreScrollY, isRestore
+        R.string.dialog_btn_close, R.drawable.ic_dialog_info, restoreScrollY, isRestore
     )
-
     // ======= Changelog Dialog =======
     private fun showChangelogDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showNotice(
         AppState.FragmentDialog.CHANGELOG, R.string.about_changelogtitle, null,
         R.string.dialog_btn_close, R.drawable.ic_dialog_changelog, restoreScrollY, isRestore,
         messageText = """
-            ⦁ Added customizable overlay window feature
-            ⦁ Added Android 12 / One UI 4 support
-            ⦁ Refactored and improved 'Battery optimizations mode on apps' option
-            ⦁ Improved various checker for ROOT/Unsupported options or features
-            ⦁ Various optimizations and bug fixes
+            ⦁ Added Android 17 / One UI 9 Support
+            ⦁ Updated and fix some strings on all languages supported
+            ⦁ Improved loading checker fiability
+            ⦁ Fix battery health calculation
+            ⦁ Minor bug fixes
         """.trimIndent()
     )
-
     // ======= Warning Dialog =======
     private fun showWarningDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showNotice(
         AppState.FragmentDialog.LABS_WARNING, R.string.about_labs_warningtitle, R.string.about_labs_warningmsg,
         R.string.dialog_btn_ok, R.drawable.ic_dialog_warning, restoreScrollY, isRestore, iconPaddingDp = 10f
     )
-
     // ======= Reset Dialog =======
     private fun showResetDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showConfirm(
         AppState.FragmentDialog.RESET, R.string.about_resettitle, R.drawable.ic_dialog_reset, R.string.about_resetmsg,
-        R.string.dialog_btn_close, R.string.about_reset_btn_confirm, restoreScrollY, isRestore,
+        R.string.dialog_btn_cancel, R.string.about_reset_btn_confirm, restoreScrollY, isRestore,
         paddingDp = 10f, tintIcon = false, positiveColor = ContextCompat.getColor(requireContext(), android.R.color.holo_red_light)
     ) {
         it?.dismiss()
         showResettingDialog()
     }
-
     // ======= Resetting Dialog =======
     private fun showResettingDialog(restoreScrollY: Int = 0, startReset: Boolean = true, isRestore: Boolean = false) {
         if (main.checks.lostRootDetected || dialog?.isShowing == true) return
@@ -375,7 +371,6 @@ class AboutGuru : Fragment(R.layout.about_guru_lay), SearchableFragment {
         main.isBlocked = true
         if (startReset) main.guru.resetToDefault()
     }
-
     // ======= Import Warning Dialog =======
     private fun showImportWarningDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showConfirm(
         AppState.FragmentDialog.IMPORT_WARNING, R.string.about_import_warningtitle, R.drawable.ic_dialog_update, R.string.about_import_warningmsg,
@@ -384,19 +379,18 @@ class AboutGuru : Fragment(R.layout.about_guru_lay), SearchableFragment {
         importLauncher.launch(arrayOf("application/octet-stream", "*/*"))
         it?.dismiss()
     }
-
-    // ======= Import Error =======
+    // ======= Import Error Dialog =======
     private fun showImportErrorDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showNotice(
         AppState.FragmentDialog.IMPORT_ERROR, R.string.about_import_errortitle, R.string.about_import_errormsg,
         R.string.dialog_btn_close, R.drawable.ic_dialog_error, restoreScrollY, isRestore, tintIcon = false
     )
-    // ======= Import Success =======
+    // ======= Import Success Dialog =======
     private fun showImportSuccessDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showNotice(
         AppState.FragmentDialog.IMPORT_SUCESS, R.string.about_import_successtitle, R.string.about_import_successmsg,
         R.string.about_btn_restart, R.drawable.ic_dialog_info, restoreScrollY, isRestore,
         cancelable = false, onPositive = { main.guru.restartApp() }
     )
-    // ======= Export Success Dialogs =======
+    // ======= Export Success Dialog =======
     private fun showExportSuccessDialog(restoreScrollY: Int = 0, isRestore: Boolean = false) = showNotice(
         AppState.FragmentDialog.EXPORT_SUCESS, R.string.about_export_successtitle, R.string.about_export_successmsg,
         R.string.dialog_btn_ok, R.drawable.ic_dialog_info, restoreScrollY, isRestore

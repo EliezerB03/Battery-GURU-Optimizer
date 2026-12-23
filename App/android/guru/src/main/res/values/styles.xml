@@ -5,7 +5,7 @@
         <item name="windowSplashScreenAnimatedIcon">@drawable/splash</item>
         <item name="windowSplashScreenBackground">@color/round_and_bgcolor</item>
         <item name="postSplashScreenTheme">@style/OneUITheme</item>
-        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="33">icon_preferred</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
         <item name="android:statusBarColor">@color/round_and_bgcolor</item>
         <item name="android:navigationBarColor">@color/round_and_bgcolor</item>

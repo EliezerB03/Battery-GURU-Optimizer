@@ -12,6 +12,9 @@ import com.guru.batteryoptimizer.core.styleDialog
 import com.guru.batteryoptimizer.fragments.DeviceStatus
 import com.guru.batteryoptimizer.utils.GuruFunctions.Fmt.fmt
 
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.os.Build
 import android.view.View
 import android.view.Window
 import android.view.WindowManager
@@ -24,6 +27,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import org.json.JSONObject
+import java.io.File
 
 class Checks(private val activity: MainActivity, val guru: GuruAPIs, private val onLoadingDone: (suspend () -> Unit)? = null) {
     private val state get() = activity.appState
@@ -60,12 +64,13 @@ class Checks(private val activity: MainActivity, val guru: GuruAPIs, private val
         activity.themeOverlay.alpha = 1f
     }
     companion object {
+        private fun sdk(major: Int, minor: Int = 0) = major * 100_000 + minor
+        private val MAX_SDK = sdk(37)
+        fun isAndroidUnsupported() = (if (Build.VERSION.SDK_INT >= 36) Build.VERSION.SDK_INT_FULL else sdk(Build.VERSION.SDK_INT)) > MAX_SDK
         private val supportedModels = listOf("SM-G960F", "SM-G960N", "SM-G965F", "SM-G965N", "SM-N960F", "SM-N960N", "SM-N770F")
-        private val DIGITS_REGEX    = Regex("(\\d+)")
         private const val SCRIPT_PATH = "/data/data/com.guru.batteryoptimizer/guru.sh"
         private const val MODULE_SCRIPT = "/data/adb/modules/battery-guru-optimizer-9810/boot-completed.sh"
         private const val BETA_NAME = "com.guru.batteryoptimizer.beta"
-        private const val BETA_PKG = "package:$BETA_NAME"
     }
 
     // ======= Entry Point =======
@@ -103,6 +108,7 @@ class Checks(private val activity: MainActivity, val guru: GuruAPIs, private val
             }
             DialogPhase.FATAL_ROOT -> showFatalDialog(R.string.checks_fatalroottitle, R.string.checks_fataltootmsg, noDim = true, isRestore = true)
             DialogPhase.FATAL_DEVICE -> showFatalDialog(R.string.checks_fataldevicetitle, R.string.checks_fataldevicemsg, noDim = true, isRestore = true)
+            DialogPhase.FATAL_ANDROID -> showFatalDialog(R.string.checks_fatalandroidtitle, R.string.checks_fatalandroidmsg, noDim = true, isRestore = true)
             DialogPhase.APP_DISABLED -> showFatalDialog(R.string.checks_appdisabledtitle, R.string.checks_appdisabledmsg, noDim = !checksPassed, isRestore = true)
             DialogPhase.FATAL_ROOT_LOST -> {
                 lostRootDetected = true
@@ -163,85 +169,6 @@ class Checks(private val activity: MainActivity, val guru: GuruAPIs, private val
     private fun showAfterDismissingDialogs(show: () -> Unit) {
         if (!activity.dismissActiveFragmentDialog(onDismissed = show) && !activity.updater.dismissActiveDialog(onDismissed = show)) show()
     }
-
-    // ======= Check Sequence =======
-    private fun pending(step: CheckStep) = state.currentCheckStep.ordinal < step.ordinal
-    private fun failCheck(phase: DialogPhase, @StringRes title: Int, @StringRes message: Int) {
-        dismissLoadingDialog()
-        state.dialogPhase = phase
-        showFatalDialog(title, message, noDim = true)
-    }
-    private suspend fun runCheckSequence(resume: Boolean = false) {
-        try {
-            if (!resume) {
-                showLoadingDialog(activity.getString(R.string.checks_checkingrequirements))
-                delay(100)
-            } else {
-                if (!state.restoreLoadingDialog) showLoadingDialog(state.loadingMessage)
-                state.restoreLoadingDialog = false
-            }
-            // Checking Root
-            if (pending(CheckStep.CHECKING_ROOT)) {
-                state.currentCheckStep = CheckStep.CHECKING_ROOT
-                updatePhase(DialogPhase.LOADING, activity.getString(R.string.checks_checkingrequirements))
-                if (!withContext(Dispatchers.IO) { JSONObject(guru.isRoot()) }.optBoolean("hasRoot", false)) {
-                    failCheck(DialogPhase.FATAL_ROOT, R.string.checks_fatalroottitle, R.string.checks_fataltootmsg)
-                    return
-                }
-            }
-            delay(10)
-            // Checking Device Support
-            if (pending(CheckStep.CHECKING_DEVICE)) {
-                state.currentCheckStep = CheckStep.CHECKING_DEVICE
-                if (withContext(Dispatchers.IO) { JSONObject(guru.getDeviceInfo()) }.optString("model", "") !in supportedModels) {
-                    failCheck(DialogPhase.FATAL_DEVICE, R.string.checks_fataldevicetitle, R.string.checks_fataldevicemsg)
-                    return
-                }
-            }
-            delay(10)
-            // Checking App Installed
-            if (pending(CheckStep.CHECKING_APPINSTALLED)) {
-                state.currentCheckStep = CheckStep.CHECKING_APPINSTALLED
-                if (checkGuruAppInstalled()) return
-            }
-            delay(10)
-            // Checking Settings
-            if (pending(CheckStep.CHECKING_SETTINGS)) {
-                state.currentCheckStep = CheckStep.CHECKING_SETTINGS
-                val firstRun = !resume && withContext(Dispatchers.IO) { guru.exec("[ -f $SCRIPT_PATH ] && echo 1 || echo 0") }.trim() != "1"
-                updatePhase(DialogPhase.LOADING, activity.getString(if (firstRun) R.string.checks_setupsettings else R.string.checks_checkingsettings))
-                if (firstRun) delay(100)
-                if (!resume) {
-                    state.guruScriptJob?.cancel()
-                    state.guruScriptJob = state.persistentScope.launch(Dispatchers.IO) { deployGuruScript() }
-                    state.guruScriptJob?.join()
-                    withContext(Dispatchers.Main) { activity.applyTabSupport() }
-                }
-                withContext(Dispatchers.Main) { state.monitoringReadyFlag = true; state.onMonitoringReady?.invoke() }
-                withTimeoutOrNull(1500) { DeviceStatus.sample.first { it != null && it.mask == DeviceStatus.FULL_MASK } }
-                scope.launch { fetchBatteryHealth(); fetchBatteryCapacity() }
-                delay(10)
-            }
-            if (resume) {
-                state.persistentScope.launch {
-                    state.guruScriptJob?.join()
-                    withContext(Dispatchers.Main) { dismissWithFade() }
-                }
-                return
-            }
-            delay(10)
-            dismissWithFade()
-        } catch (_: Exception) {
-            state.restoreLoadingDialog = false
-            dismissWithFade()
-        }
-    }
-    private fun updatePhase(phase: DialogPhase, message: String) {
-        state.dialogPhase    = phase
-        state.loadingMessage = message
-        state.restoreLoadingDialog = (phase == DialogPhase.LOADING)
-        activity.runOnUiThread { loadingDialogMessage?.text = message }
-    }
     fun checkAppInstalled() {
         if (!checksPassed || lostRootDetected || checkAppInstalledRunning) return
         checkAppInstalledRunning = true
@@ -255,7 +182,7 @@ class Checks(private val activity: MainActivity, val guru: GuruAPIs, private val
         }
     }
     private suspend fun checkGuruAppInstalled(): Boolean {
-        if (withContext(Dispatchers.IO) { guru.exec("pm list packages $BETA_NAME") }.lines().none { it.trim() == BETA_PKG }) return false
+        if (runCatching { activity.packageManager.getPackageInfo(BETA_NAME, 0) }.isFailure) return false
         guru.cancelRunningOperations = true
         guru.cancelActiveDownload()
         OverlayController.closeForOptimization(activity.applicationContext)
@@ -269,7 +196,7 @@ class Checks(private val activity: MainActivity, val guru: GuruAPIs, private val
     // ======= Battery Capacity =======
     private suspend fun fetchBatteryCapacity() {
         try {
-            val raw = withContext(Dispatchers.IO) { guru.exec("read -r v < /sys/class/power_supply/battery/charge_full 2>/dev/null && echo \"\$v\" || echo ''") }.trim()
+            val raw = withContext(Dispatchers.IO) { guru.exec("v=; read -r v 2>/dev/null < /sys/class/power_supply/battery/charge_full; echo \"\$v\"") }.trim()
             state.batteryCapacityMah = raw.toLongOrNull()?.let { (it / 1000).toInt() }
         } catch (_: Exception) { state.batteryCapacityMah = null }
         finally { withContext(Dispatchers.Main) { state.onBatteryCapacityReady?.invoke() } }
@@ -278,10 +205,9 @@ class Checks(private val activity: MainActivity, val guru: GuruAPIs, private val
     // ======= Battery Health =======
     private suspend fun fetchBatteryHealth() {
         try {
-            val lines = withContext(Dispatchers.IO) { guru.exec("dumpsys battery 2>/dev/null | grep -E 'mSavedBatteryAsoc|mSavedBatteryUsage'") }.lines()
-            fun digitsOf(marker: String) = lines.firstOrNull { it.contains(marker) }?.let { DIGITS_REGEX.find(it)?.groupValues?.get(1) }
-            state.batteryHealthRaw = digitsOf("mSavedBatteryAsoc")
-            state.batteryCyclesRaw = digitsOf("mSavedBatteryUsage")?.let { if (it.length >= 3) it.dropLast(2) + "." + it[it.length - 2] else it }
+            val values = withContext(Dispatchers.IO) { guru.exec("a=; b=; read a 2>/dev/null < /sys/class/power_supply/battery/fg_asoc; read b 2>/dev/null < /efs/FactoryApp/batt_discharge_level; echo \"\$a:\$b\"") }.trim().split(':')
+            state.batteryHealthRaw = values.getOrNull(0)?.toIntOrNull()?.takeIf { it in 1..100 }?.toString()
+            state.batteryCyclesRaw = values.getOrNull(1)?.toIntOrNull()?.toString()?.let { if (it.length >= 3) it.dropLast(2) + "." + it[it.length - 2] else it }
         } catch (_: Exception) {
             state.batteryHealthRaw = null
             state.batteryCyclesRaw = null
@@ -404,13 +330,109 @@ class Checks(private val activity: MainActivity, val guru: GuruAPIs, private val
     }
 
     // ======= Deploy Script =======
+    private fun gmsState() = runCatching {
+        val service = ComponentName("com.google.android.gms", "com.google.android.gms.chimera.GmsIntentOperationService")
+        if (activity.packageManager.getComponentEnabledSetting(service) == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) "disable" else "enable"
+    }.getOrDefault("")
     private suspend fun deployGuruScript() {
         try {
             val gf = GuruFunctions(guru, activity)
             gf.detectSupport()
             val escaped = gf.buildScript().replace("'", "'\\''")
             guru.exec("rm -f $MODULE_SCRIPT; mkdir -p \$(dirname $SCRIPT_PATH) && printf '%s' '$escaped' > $SCRIPT_PATH && chmod 755 $SCRIPT_PATH")
-            state.persistentScope.launch(Dispatchers.IO) { guru.exec("[ -x $SCRIPT_PATH ] && sh $SCRIPT_PATH") }
+            guru.exec("[ -x $SCRIPT_PATH ] && GMS=${gmsState()} sh $SCRIPT_PATH")
         } catch (_: Exception) {}
+    }
+
+    // ======= Check Sequence =======
+    private fun pending(step: CheckStep) = state.currentCheckStep.ordinal < step.ordinal
+    private fun failCheck(phase: DialogPhase, @StringRes title: Int, @StringRes message: Int) {
+        dismissLoadingDialog()
+        state.dialogPhase = phase
+        showFatalDialog(title, message, noDim = true)
+    }
+    private fun updatePhase(phase: DialogPhase, message: String) {
+        state.dialogPhase    = phase
+        state.loadingMessage = message
+        state.restoreLoadingDialog = (phase == DialogPhase.LOADING)
+        activity.runOnUiThread { loadingDialogMessage?.text = message }
+    }
+    private suspend fun runCheckSequence(resume: Boolean = false) {
+        try {
+            if (!resume) {
+                showLoadingDialog(activity.getString(R.string.checks_checkingrequirements))
+                delay(100)
+            } else {
+                if (!state.restoreLoadingDialog) showLoadingDialog(state.loadingMessage)
+                state.restoreLoadingDialog = false
+            }
+            // Checking Root
+            if (pending(CheckStep.CHECKING_ROOT)) {
+                state.currentCheckStep = CheckStep.CHECKING_ROOT
+                updatePhase(DialogPhase.LOADING, activity.getString(R.string.checks_checkingrequirements))
+                if (!withContext(Dispatchers.IO) { JSONObject(guru.isRoot()) }.optBoolean("hasRoot", false)) {
+                    failCheck(DialogPhase.FATAL_ROOT, R.string.checks_fatalroottitle, R.string.checks_fataltootmsg)
+                    return
+                }
+            }
+            delay(10)
+            // Checking Device Support
+            if (pending(CheckStep.CHECKING_DEVICE)) {
+                state.currentCheckStep = CheckStep.CHECKING_DEVICE
+                if (withContext(Dispatchers.IO) { JSONObject(guru.getDeviceInfo()) }.optString("model", "") !in supportedModels) {
+                    failCheck(DialogPhase.FATAL_DEVICE, R.string.checks_fataldevicetitle, R.string.checks_fataldevicemsg)
+                    return
+                }
+            }
+            delay(10)
+            // Checking Android Version
+            if (pending(CheckStep.CHECKING_ANDROID)) {
+                state.currentCheckStep = CheckStep.CHECKING_ANDROID
+                if (isAndroidUnsupported()) {
+                    withContext(Dispatchers.IO) { guru.exec("rm -f $SCRIPT_PATH") }
+                    failCheck(DialogPhase.FATAL_ANDROID, R.string.checks_fatalandroidtitle, R.string.checks_fatalandroidmsg)
+                    return
+                }
+            }
+            delay(10)
+            // Checking App Installed
+            if (pending(CheckStep.CHECKING_APPINSTALLED)) {
+                state.currentCheckStep = CheckStep.CHECKING_APPINSTALLED
+                if (checkGuruAppInstalled()) return
+            }
+            delay(10)
+            // Checking Settings
+            if (pending(CheckStep.CHECKING_SETTINGS)) {
+                state.currentCheckStep = CheckStep.CHECKING_SETTINGS
+                val firstRun = !resume && !File(SCRIPT_PATH).exists()
+                updatePhase(DialogPhase.LOADING, activity.getString(if (firstRun) R.string.checks_setupsettings else R.string.checks_checkingsettings))
+                if (firstRun) delay(100)
+                if (!resume) {
+                    state.guruScriptJob?.cancel()
+                    state.guruScriptJob = state.persistentScope.launch(Dispatchers.IO) {
+                        deployGuruScript()
+                        fetchBatteryHealth()
+                        fetchBatteryCapacity()
+                    }
+                    state.guruScriptJob?.join()
+                    withContext(Dispatchers.Main) { activity.applyTabSupport() }
+                }
+                withContext(Dispatchers.Main) { state.monitoringReadyFlag = true; state.onMonitoringReady?.invoke() }
+                withTimeoutOrNull(1500) { DeviceStatus.sample.first { it != null && it.mask == DeviceStatus.FULL_MASK } }
+            }
+            delay(10)
+            if (resume) {
+                state.persistentScope.launch {
+                    state.guruScriptJob?.join()
+                    withContext(Dispatchers.Main) { dismissWithFade() }
+                }
+                return
+            }
+            delay(10)
+            dismissWithFade()
+        } catch (_: Exception) {
+            state.restoreLoadingDialog = false
+            dismissWithFade()
+        }
     }
 }

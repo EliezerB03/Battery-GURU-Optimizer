@@ -51,8 +51,8 @@ class AppState(application: Application) : AndroidViewModel(application) {
     var zramAlgorithm = "N/A"
 
     // ======= Checks Dialog States =======
-    enum class DialogPhase { NONE, LOADING, FATAL_ROOT, FATAL_DEVICE, APP_DISABLED, FATAL_ROOT_LOST, WHATSNEW }
-    enum class CheckStep { NOT_STARTED, CHECKING_ROOT, CHECKING_DEVICE, CHECKING_APPINSTALLED, CHECKING_SETTINGS, DONE }
+    enum class DialogPhase { NONE, LOADING, FATAL_ROOT, FATAL_DEVICE, FATAL_ANDROID, APP_DISABLED, FATAL_ROOT_LOST, WHATSNEW }
+    enum class CheckStep { NOT_STARTED, CHECKING_ROOT, CHECKING_DEVICE, CHECKING_ANDROID, CHECKING_APPINSTALLED, CHECKING_SETTINGS, DONE }
     var dialogPhase = DialogPhase.NONE
     var loadingMessage = ""
     var currentCheckStep = CheckStep.NOT_STARTED

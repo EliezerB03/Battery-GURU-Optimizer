@@ -148,38 +148,6 @@ class GuruAPIs(private val context: Context) {
         val model = Shell.cmd("getprop ro.boot.em.model").exec().out.firstOrNull()?.trim().orEmpty()
         JSONObject().put("success", true).put("model", model).toString()
     }.getOrElse { errorJson(it) }
-    // downloadUpdate
-    fun downloadUpdate(
-        url: String,
-        onProgress: ((Int) -> Unit)? = null,
-        onComplete: () -> Unit,
-        onCancel: () -> Unit,
-        onError: () -> Unit
-    ) {
-        downloadCancelFlag.set(false)
-        isDownloading = true
-        downloadProgress = 0
-        reattachDownloadCallbacks(onProgress, onComplete, onCancel, onError)
-        Thread {
-            runCatching {
-                downloadFileWithRetry(url, apkFile, onProgress = { percent ->
-                    downloadProgress = percent
-                    runOnUiThread { onProgressCallback?.invoke(percent) }
-                }, isCancelled = { downloadCancelFlag.get() || cancelRunningOperations })
-                isDownloading = false
-                if (cancelRunningOperations) {
-                    apkFile.delete()
-                    return@runCatching
-                }
-                if (onCompleteCallback != null) runOnUiThread { onCompleteCallback?.invoke() }
-                else downloadCompletedWhileDetached = true
-            }.onFailure { e ->
-                isDownloading = false
-                apkFile.delete()
-                if (!cancelRunningOperations) runOnUiThread { if (e is CancellationException) onCancelCallback?.invoke() else onErrorCallback?.invoke() }
-            }
-        }.start()
-    }
     // installCachedUpdate
     fun installCachedUpdate(onError: () -> Unit) {
         Thread {
@@ -260,6 +228,38 @@ class GuruAPIs(private val context: Context) {
     }.getOrDefault("")
 
     // ============ APIs (NON ROOT) ============
+    // downloadUpdate
+    fun downloadUpdate(
+        url: String,
+        onProgress: ((Int) -> Unit)? = null,
+        onComplete: () -> Unit,
+        onCancel: () -> Unit,
+        onError: () -> Unit
+    ) {
+        downloadCancelFlag.set(false)
+        isDownloading = true
+        downloadProgress = 0
+        reattachDownloadCallbacks(onProgress, onComplete, onCancel, onError)
+        Thread {
+            runCatching {
+                downloadFileWithRetry(url, apkFile, onProgress = { percent ->
+                    downloadProgress = percent
+                    runOnUiThread { onProgressCallback?.invoke(percent) }
+                }, isCancelled = { downloadCancelFlag.get() || cancelRunningOperations })
+                isDownloading = false
+                if (cancelRunningOperations) {
+                    apkFile.delete()
+                    return@runCatching
+                }
+                if (onCompleteCallback != null) runOnUiThread { onCompleteCallback?.invoke() }
+                else downloadCompletedWhileDetached = true
+            }.onFailure { e ->
+                isDownloading = false
+                apkFile.delete()
+                if (!cancelRunningOperations) runOnUiThread { if (e is CancellationException) onCancelCallback?.invoke() else onErrorCallback?.invoke() }
+            }
+        }.start()
+    }
     // closeApp
     fun closeApp() {
         execScope.cancel()
