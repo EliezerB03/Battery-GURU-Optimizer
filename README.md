@@ -2,7 +2,7 @@
 
 <img width="630" height="238" alt="banner" src="https://github.com/user-attachments/assets/920d25e6-a77f-4634-a693-ed098234231f" />
 
-Application to improve battery efficiency on Samsung devices running One UI software and DS-ACK/Apollo-based kernels (Exynos 9810)
+Application to improve battery efficiency on Samsung devices running One UI software and DS-TULPAR/DS-ACK/Apollo based kernels (Exynos 9810)
 
 [![DOWNLOAD](https://custom-icon-badges.demolab.com/badge/-DOWNLOAD_HERE-0eb802?style=for-the-badge&logo=download&logoColor=%23C7EEC7&labelColor=gray&color=%2333AA33)](https://github.com/EliezerB03/Battery-GURU-Optimizer/releases/latest/)
 [![LicenseMIT](https://custom-icon-badges.demolab.com/badge/-MIT-orange?style=for-the-badge&logo=law&logoColor=orange&label=LICENSE&labelColor=gray&color=orange)](https://github.com/EliezerB03/Battery-GURU-Optimizer/blob/master/LICENSE)
